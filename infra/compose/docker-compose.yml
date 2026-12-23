@@ -1,4 +1,4 @@
-services:
+﻿services:
   postgres-platform:
     image: postgres:16-alpine
     environment:
@@ -142,7 +142,7 @@ services:
 
   convoy-migrate:
     profiles: ["integrations"]
-    image: frain/convoy:latest
+    image: getconvoy/convoy:latest
     command: ["convoy", "migrate", "up"]
     environment:
       CONVOY_DATABASE_DSN: postgres://${POSTGRES_CONVOY_USER:-convoy}:${POSTGRES_CONVOY_PASSWORD}@postgres-convoy:5432/convoy
@@ -158,7 +158,7 @@ services:
 
   convoy:
     profiles: ["integrations"]
-    image: frain/convoy:latest
+    image: getconvoy/convoy:latest
     command: ["convoy", "server"]
     environment:
       CONVOY_DATABASE_DSN: postgres://${POSTGRES_CONVOY_USER:-convoy}:${POSTGRES_CONVOY_PASSWORD}@postgres-convoy:5432/convoy
@@ -252,3 +252,4 @@ networks:
   platform:
     name: platform
     driver: bridge
+
