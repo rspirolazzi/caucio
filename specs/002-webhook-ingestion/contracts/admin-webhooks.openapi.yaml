@@ -1,0 +1,567 @@
+openapi: 3.0.3
+info:
+  title: Admin Webhooks API
+  version: 0.1.0
+  description: |
+    Lecturas administrativas de ingesta y configuración de la verificación de fuentes.
+    Complementa el contrato de SPEC-001. Requiere un operador con permiso platform_admin.
+    El Panel Admin (SPEC-005) consume estos endpoints; su UI no forma parte de esta entrega.
+servers:
+  - url: /
+security:
+  - bearerAuth: []
+tags:
+  - name: Webhooks
+    description: Métricas, entregas y alertas de ingesta
+  - name: ChannelSources
+    description: Configuración de verificación de sources
+paths:
+  /admin/tenants/{tenant_id}/channels/{channel}/source-config:
+    get:
+      tags: [ChannelSources]
+      operationId: getChannelSourceConfig
+      summary: Consultar la configuración de ingesta de un canal
+      parameters:
+        - $ref: '#/components/parameters/TenantId'
+        - $ref: '#/components/parameters/Channel'
+      responses:
+        '200':
+          description: Configuración de ingesta del canal
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChannelSourceConfig'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+    put:
+      tags: [ChannelSources]
+      operationId: configureChannelSource
+      summary: Configurar o rotar el secreto HMAC de un canal
+      description: |
+        Guarda el secreto en el gestor de secretos, actualiza el source de Convoy,
+        marca el canal como configured y encola en el worker la publicación de la ruta
+        pública. El secreto nunca se devuelve ni se registra. La operación es
+        idempotente por canal.
+      parameters:
+        - $ref: '#/components/parameters/TenantId'
+        - $ref: '#/components/parameters/Channel'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ChannelSourceConfigRequest'
+      responses:
+        '200':
+          description: Configuración aplicada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChannelSourceConfig'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Validation'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  /admin/tenants/{tenant_id}/channels/{channel}/source-config/disable:
+    post:
+      tags: [ChannelSources]
+      operationId: disableChannelSource
+      summary: Deshabilitar la ingesta de un canal
+      description: Marca el source como disabled y encola en el worker el retiro de la ruta pública.
+      parameters:
+        - $ref: '#/components/parameters/TenantId'
+        - $ref: '#/components/parameters/Channel'
+      responses:
+        '200':
+          description: Canal deshabilitado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChannelSourceConfig'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  /admin/tenants/{tenant_id}/channels/{channel}/source-config/enable:
+    post:
+      tags: [ChannelSources]
+      operationId: enableChannelSource
+      summary: Habilitar la ingesta de un canal
+      description: Marca el source como configured y encola en el worker la publicación de la ruta de un canal con HMAC configurado.
+      parameters:
+        - $ref: '#/components/parameters/TenantId'
+        - $ref: '#/components/parameters/Channel'
+      responses:
+        '200':
+          description: Canal habilitado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChannelSourceConfig'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  /admin/tenants/{tenant_id}/webhook-metrics:
+    get:
+      tags: [Webhooks]
+      operationId: getWebhookMetrics
+      summary: Obtener métricas de ingesta por canal
+      parameters:
+        - $ref: '#/components/parameters/TenantId'
+        - name: channel
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/Channel'
+        - name: from
+          in: query
+          required: false
+          description: Inicio del rango en ISO 8601; si falta, se usa el último día.
+          schema:
+            type: string
+            format: date-time
+        - name: to
+          in: query
+          required: false
+          description: Fin del rango en ISO 8601; si falta, se usa el momento actual.
+          schema:
+            type: string
+            format: date-time
+      responses:
+        '200':
+          description: Métricas agregadas por canal
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WebhookMetricsResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/Validation'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  /admin/tenants/{tenant_id}/webhook-deliveries:
+    get:
+      tags: [Webhooks]
+      operationId: listWebhookDeliveries
+      summary: Listar entregas de webhook de un tenant
+      parameters:
+        - $ref: '#/components/parameters/TenantId'
+        - name: channel
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/Channel'
+        - name: status
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/DeliveryStatus'
+        - name: event_id
+          in: query
+          required: false
+          schema:
+            type: string
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: Entregas paginadas
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WebhookDeliveryList'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/Validation'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  /admin/tenants/{tenant_id}/ingestion-alerts:
+    get:
+      tags: [Webhooks]
+      operationId: listIngestionAlerts
+      summary: Listar alertas de mapeo faltante de un tenant
+      parameters:
+        - $ref: '#/components/parameters/TenantId'
+        - name: channel
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/Channel'
+        - name: resolved
+          in: query
+          required: false
+          schema:
+            type: boolean
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: Alertas paginadas
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IngestionAlertList'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/Validation'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: JWT de operador con permiso platform_admin.
+  parameters:
+    TenantId:
+      name: tenant_id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    Channel:
+      name: channel
+      in: path
+      required: true
+      schema:
+        $ref: '#/components/schemas/Channel'
+    Cursor:
+      name: cursor
+      in: query
+      required: false
+      schema:
+        type: string
+    Limit:
+      name: limit
+      in: query
+      required: false
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 200
+        default: 50
+  responses:
+    BadRequest:
+      description: Solicitud inválida
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Unauthorized:
+      description: Falta autenticación válida
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Forbidden:
+      description: El operador no tiene permiso platform_admin
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    NotFound:
+      description: Tenant, canal o recurso inexistente
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Conflict:
+      description: Conflicto de estado de la configuración
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Validation:
+      description: Error de validación de la solicitud
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    ServiceUnavailable:
+      description: Una dependencia de ingesta no está disponible
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+  schemas:
+    Channel:
+      type: string
+      enum: [pedidosya, rappi, mercado_libre, glovo, uber_eats, cabify]
+    SourceConfigStatus:
+      type: string
+      enum: [pending_credentials, configured, disabled]
+    DeliveryStatus:
+      type: string
+      enum: [received, delivered, failed, discarded]
+    HmacVerifier:
+      type: object
+      required: [header, hash, encoding]
+      properties:
+        header:
+          type: string
+        hash:
+          type: string
+        encoding:
+          type: string
+          enum: [hex, base64]
+    RetryPolicy:
+      type: object
+      required: [type, duration, retry_count]
+      properties:
+        type:
+          type: string
+          enum: [linear, exponential]
+        duration:
+          type: integer
+          description: Espera base en segundos.
+        retry_count:
+          type: integer
+          description: Incluye el intento inicial.
+    ChannelSourceConfig:
+      type: object
+      required:
+        - tenant_id
+        - channel
+        - status
+        - webhook_url
+        - hmac_secret_configured
+      properties:
+        tenant_id:
+          type: string
+          format: uuid
+        channel:
+          $ref: '#/components/schemas/Channel'
+        status:
+          $ref: '#/components/schemas/SourceConfigStatus'
+        webhook_url:
+          type: string
+          format: uri
+          description: URL pública estable que se configura en el canal.
+        hmac_secret_configured:
+          type: boolean
+        verifier:
+          $ref: '#/components/schemas/HmacVerifier'
+        idempotency_key_locations:
+          type: array
+          items:
+            type: string
+        retry_policy:
+          $ref: '#/components/schemas/RetryPolicy'
+        source_id:
+          type: string
+          readOnly: true
+        endpoint_id:
+          type: string
+          readOnly: true
+        n8n_workflow_id:
+          type: string
+          readOnly: true
+        configured_at:
+          type: string
+          format: date-time
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    ChannelSourceConfigRequest:
+      type: object
+      required: [hmac_secret]
+      properties:
+        hmac_secret:
+          type: string
+          minLength: 1
+          writeOnly: true
+          description: Secreto HMAC del canal; se guarda en el gestor de secretos.
+    WebhookMetric:
+      type: object
+      required: [channel, received, delivered, failed, retried]
+      properties:
+        channel:
+          $ref: '#/components/schemas/Channel'
+        received:
+          type: integer
+          minimum: 0
+        delivered:
+          type: integer
+          minimum: 0
+        failed:
+          type: integer
+          minimum: 0
+        retried:
+          type: integer
+          minimum: 0
+        last_error:
+          type: string
+          nullable: true
+    WebhookMetricsResponse:
+      type: object
+      required: [tenant_id, from, to, items]
+      properties:
+        tenant_id:
+          type: string
+          format: uuid
+        from:
+          type: string
+          format: date-time
+        to:
+          type: string
+          format: date-time
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/WebhookMetric'
+    WebhookDelivery:
+      type: object
+      required: [event_id, channel, delivery_id, status, attempts, received_at]
+      properties:
+        event_id:
+          type: string
+        channel:
+          $ref: '#/components/schemas/Channel'
+        delivery_id:
+          type: string
+        status:
+          $ref: '#/components/schemas/DeliveryStatus'
+        attempts:
+          type: integer
+          minimum: 0
+        last_error:
+          type: string
+          nullable: true
+        received_at:
+          type: string
+          format: date-time
+        delivered_at:
+          type: string
+          format: date-time
+          nullable: true
+    WebhookDeliveryList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/WebhookDelivery'
+        next_cursor:
+          type: string
+          nullable: true
+    IngestionAlert:
+      type: object
+      required:
+        - id
+        - order_id
+        - channel
+        - external_order_id
+        - event_id
+        - raw_status
+        - canonical_status
+        - detected_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        order_id:
+          type: string
+        channel:
+          $ref: '#/components/schemas/Channel'
+        external_order_id:
+          type: string
+        event_id:
+          type: string
+        raw_status:
+          type: string
+        canonical_status:
+          type: string
+        detected_at:
+          type: string
+          format: date-time
+        resolved_at:
+          type: string
+          format: date-time
+          nullable: true
+    IngestionAlertList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/IngestionAlert'
+        next_cursor:
+          type: string
+          nullable: true
+    FieldError:
+      type: object
+      required: [field, message]
+      properties:
+        field:
+          type: string
+        message:
+          type: string
+    Problem:
+      type: object
+      required: [type, title, status, code]
+      properties:
+        type:
+          type: string
+        title:
+          type: string
+        status:
+          type: integer
+        detail:
+          type: string
+        code:
+          type: string
+          description: Código de error en inglés.
+        errors:
+          type: array
+          items:
+            $ref: '#/components/schemas/FieldError'

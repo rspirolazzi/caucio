@@ -1,0 +1,398 @@
+{
+  "name": "template-pedidosya",
+  "active": false,
+  "nodes": [
+    {
+      "id": "webhook",
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "__WEBHOOK_PATH__",
+        "responseMode": "responseNode",
+        "options": {
+          "rawBody": true
+        }
+      }
+    },
+    {
+      "id": "validate-tenant",
+      "name": "Validate tenant",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        0
+      ],
+      "parameters": {
+        "jsCode": "const tenantSlug = \"__TENANT_SLUG__\";\nconst channel = \"__CHANNEL__\";\nconst webhookUrl = String($json.webhookUrl || $json.webhook_url || \"\");\nconst params = $json.params || {};\nconst pathValid = webhookUrl.includes(`/webhooks/${tenantSlug}/${channel}`) || (params.tenant_slug === tenantSlug && params.channel === channel);\nreturn [{ json: { ...$json, tenant_slug: tenantSlug, channel, path_valid: pathValid } }];"
+      }
+    },
+    {
+      "id": "if-path-valid",
+      "name": "IF path valid",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        440,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "condition-path_valid",
+              "leftValue": "={{ $json.path_valid }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "verify-convoy-signature",
+      "name": "Verify Convoy signature",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        660,
+        0
+      ],
+      "parameters": {
+        "jsCode": "const crypto = require(\"crypto\");\nconst secret = \"__CONVOY_ENDPOINT_SECRET__\";\nconst rawBody = typeof $json.body === \"string\" ? $json.body : JSON.stringify($json.body);\nconst header = String(($json.headers || {})[\"x-convoy-signature\"] || \"\");\nconst parts = header ? header.split(\",\").map((part) => {\n  const index = part.indexOf(\"=\");\n  return index >= 0 ? [part.slice(0, index), part.slice(index + 1)] : [part, \"\"];\n}) : [];\nconst timestamp = (parts.find(([key]) => key === \"t\") || [])[1] || \"\";\nconst advanced = Boolean(timestamp);\nconst candidates = advanced\n  ? parts.filter(([key]) => key.startsWith(\"v\")).map(([, value]) => value)\n  : [header.replace(/^sha256=/, \"\").replace(/^v1=/, \"\")];\nconst material = advanced ? `${timestamp},${rawBody}` : rawBody;\nconst expected = crypto.createHmac(\"sha256\", secret).update(material).digest(\"hex\");\nconst fresh = !advanced || Math.abs(Math.floor(Date.now() / 1000) - Number(timestamp)) <= 300;\nconst safeEqual = (left, right) => {\n  const a = Buffer.from(left, \"utf8\");\n  const b = Buffer.from(right, \"utf8\");\n  return a.length === b.length && crypto.timingSafeEqual(a, b);\n};\nconst signature_valid = Boolean(secret) && fresh && candidates.some((value) => safeEqual(value, expected));\nreturn [{ json: { ...$json, signature_valid } }];"
+      }
+    },
+    {
+      "id": "if-signature-valid",
+      "name": "IF signature valid",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        880,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "condition-signature_valid",
+              "leftValue": "={{ $json.signature_valid }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "normalize-order",
+      "name": "Normalize order",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1100,
+        0
+      ],
+      "parameters": {
+        "jsCode": "const payload = typeof $json.body === \"string\" ? JSON.parse($json.body) : $json.body;\nconst order = payload.order || payload || {};\nconst eventId = payload.event_id || \"\";\nconst externalOrderId = order.external_order_id || \"\";\nconst rawStatus = order.status || \"\";\nconst statusMap = { created: \"CREATED\", in_preparation: \"IN_PREPARATION\", ready: \"READY\", in_transit: \"IN_TRANSIT\", delivered: \"DELIVERED\", cancelled: \"CANCELLED\", failed: \"FAILED\" };\nconst canonical = statusMap[rawStatus] || null;\nconst valid = Boolean(eventId && externalOrderId && rawStatus);\nconsole.log(JSON.stringify({ event: \"order_normalized\", tenant: \"__TENANT_SLUG__\", channel: \"__CHANNEL__\", event_id: eventId, external_order_id: externalOrderId, valid }));\nreturn [{ json: { valid, reason: valid ? null : \"Missing event_id, external_order_id or status\", order: { event_id: eventId, channel: \"__CHANNEL__\", external_order_id: externalOrderId, status: canonical, raw_status: rawStatus, mapping_missing: canonical === null, customer: order.customer ?? null, items: Array.isArray(order.items) ? order.items : [], total: order.total ?? null, currency: order.currency ?? null, created_at: order.created_at ?? null, updated_at: order.updated_at ?? null } } }];"
+      }
+    },
+    {
+      "id": "if-order-valid",
+      "name": "IF order valid",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        1320,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "condition-valid",
+              "leftValue": "={{ $json.valid }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "upsert-medusa",
+      "name": "Upsert Medusa",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1540,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "__MEDUSA_BASE_URL__/internal/orders",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.order) }}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "__MEDUSA_CREDENTIAL_ID__",
+          "name": "medusa-__TENANT_SLUG__"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "respond-success",
+      "name": "Respond success",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1760,
+        0
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json }}",
+        "options": {
+          "responseCode": 200
+        }
+      }
+    },
+    {
+      "id": "respond-403",
+      "name": "Respond 403",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        660,
+        180
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { code: 'TENANT_PATH_MISMATCH', message: 'Tenant/channel path mismatch' } }}",
+        "options": {
+          "responseCode": 403
+        }
+      }
+    },
+    {
+      "id": "respond-400",
+      "name": "Respond 400",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        880,
+        180
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { code: 'CONVOY_SIGNATURE_INVALID', message: 'Invalid Convoy signature' } }}",
+        "options": {
+          "responseCode": 400
+        }
+      }
+    },
+    {
+      "id": "respond-422",
+      "name": "Respond 422",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1320,
+        180
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { code: 'ORDER_VALIDATION_FAILED', message: 'Invalid normalized order payload' } }}",
+        "options": {
+          "responseCode": 422
+        }
+      }
+    },
+    {
+      "id": "respond-500",
+      "name": "Respond 500",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1760,
+        180
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { code: 'MEDUSA_INGESTION_UNAVAILABLE', message: 'Medusa ingestion failed' } }}",
+        "options": {
+          "responseCode": 500
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Validate tenant",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate tenant": {
+      "main": [
+        [
+          {
+            "node": "IF path valid",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF path valid": {
+      "main": [
+        [
+          {
+            "node": "Verify Convoy signature",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond 403",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verify Convoy signature": {
+      "main": [
+        [
+          {
+            "node": "IF signature valid",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF signature valid": {
+      "main": [
+        [
+          {
+            "node": "Normalize order",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond 400",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize order": {
+      "main": [
+        [
+          {
+            "node": "IF order valid",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF order valid": {
+      "main": [
+        [
+          {
+            "node": "Upsert Medusa",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond 422",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Upsert Medusa": {
+      "main": [
+        [
+          {
+            "node": "Respond success",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond 500",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}

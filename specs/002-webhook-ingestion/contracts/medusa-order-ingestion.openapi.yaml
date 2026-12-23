@@ -1,0 +1,347 @@
+openapi: 3.0.3
+info:
+  title: Medusa Tenant Internal Order Ingestion API
+  version: 0.1.0
+  description: |
+    API interna de cada runtime Medusa para persistir pedidos normalizados desde n8n.
+    No se publica a los canales ni al Panel Usuario. Requiere el token interno del tenant
+    en el header X-Internal-Token. La unicidad (channel, external_order_id) se garantiza
+    en la base de datos del tenant.
+servers:
+  - url: http://medusa-backend-{tenant_slug}:9000
+    description: Runtime Medusa del tenant en la red interna de la plataforma.
+    variables:
+      tenant_slug:
+        default: cliente-demo
+        description: Slug del tenant.
+security:
+  - internalToken: []
+tags:
+  - name: Orders
+    description: Persistencia de pedidos normalizados
+  - name: Alerts
+    description: Alertas de mapeo de estado
+paths:
+  /internal/orders:
+    post:
+      tags: [Orders]
+      operationId: upsertIngestedOrder
+      summary: Crear o actualizar un pedido normalizado
+      description: |
+        Hace upsert por (channel, external_order_id) dentro de la base del tenant.
+        Un pedido nuevo se crea; uno existente se actualiza sin crear otro. Los campos
+        opcionales ausentes conservan el valor conocido. Si mapping_missing es true, el
+        estado nuevo queda en CREATED y se registra una alerta; un pedido existente
+        conserva su último estado válido.
+      parameters:
+        - $ref: '#/components/parameters/InternalToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OrderUpsertRequest'
+      responses:
+        '200':
+          description: Pedido actualizado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrderUpsertResponse'
+        '201':
+          description: Pedido creado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrderUpsertResponse'
+        '400':
+          description: Payload malformado o campos obligatorios inválidos
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '401':
+          description: Token interno ausente o inválido
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '422':
+          description: El estado canónico o el canal no son válidos
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '500':
+          description: Error interno; n8n debe devolver 5xx a Convoy para reintentar
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /internal/orders/alerts:
+    get:
+      tags: [Alerts]
+      operationId: listMappingAlerts
+      summary: Listar alertas de mapeo faltante del tenant
+      parameters:
+        - $ref: '#/components/parameters/InternalToken'
+        - name: channel
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/Channel'
+        - name: resolved
+          in: query
+          required: false
+          schema:
+            type: boolean
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+            default: 50
+        - name: cursor
+          in: query
+          required: false
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Alertas del tenant
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IngestionAlertList'
+        '401':
+          description: Token interno ausente o inválido
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '422':
+          description: Parámetros inválidos
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+components:
+  securitySchemes:
+    internalToken:
+      type: apiKey
+      in: header
+      name: X-Internal-Token
+      description: Token interno generado por tenant en el provisioning.
+  parameters:
+    InternalToken:
+      name: X-Internal-Token
+      in: header
+      required: true
+      schema:
+        type: string
+  schemas:
+    Channel:
+      type: string
+      enum: [pedidosya, rappi, mercado_libre, glovo, uber_eats, cabify]
+    CanonicalStatus:
+      type: string
+      enum: [CREATED, IN_PREPARATION, READY, IN_TRANSIT, DELIVERED, CANCELLED, FAILED]
+    Address:
+      type: object
+      properties:
+        line1:
+          type: string
+        line2:
+          type: string
+        city:
+          type: string
+        region:
+          type: string
+        postal_code:
+          type: string
+        country:
+          type: string
+      additionalProperties: true
+    Customer:
+      type: object
+      description: Snapshot normalizado del cliente; no contiene secretos ni tokens.
+      properties:
+        external_id:
+          type: string
+        name:
+          type: string
+        email:
+          type: string
+          format: email
+        phone:
+          type: string
+        document:
+          type: string
+        address:
+          $ref: '#/components/schemas/Address'
+      additionalProperties: true
+    OrderItem:
+      type: object
+      required: [external_item_id, title, quantity]
+      properties:
+        external_item_id:
+          type: string
+        sku:
+          type: string
+        title:
+          type: string
+        quantity:
+          type: integer
+          minimum: 1
+        unit_price:
+          type: number
+          minimum: 0
+        total:
+          type: number
+          minimum: 0
+        currency:
+          type: string
+          pattern: '^[A-Z]{3}$'
+        options:
+          type: object
+          additionalProperties: true
+      additionalProperties: true
+    OrderUpsertRequest:
+      type: object
+      required:
+        - event_id
+        - channel
+        - external_order_id
+        - raw_status
+        - mapping_missing
+      properties:
+        event_id:
+          type: string
+          minLength: 1
+          description: Identificador del evento de ingreso.
+        channel:
+          $ref: '#/components/schemas/Channel'
+        external_order_id:
+          type: string
+          minLength: 1
+        status:
+          description: Estado canónico mapeado por n8n; null si no hay mapeo.
+          nullable: true
+          allOf:
+            - $ref: '#/components/schemas/CanonicalStatus'
+        raw_status:
+          type: string
+          minLength: 1
+        mapping_missing:
+          type: boolean
+        customer:
+          $ref: '#/components/schemas/Customer'
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/OrderItem'
+        total:
+          type: number
+          minimum: 0
+        currency:
+          type: string
+          pattern: '^[A-Z]{3}$'
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    OrderUpsertResponse:
+      type: object
+      required: [order_id, created, updated, raw_status]
+      properties:
+        order_id:
+          type: string
+        created:
+          type: boolean
+        updated:
+          type: boolean
+        status:
+          description: Estado canónico aplicado; puede ser null en un pedido existente sin mapeo.
+          nullable: true
+          allOf:
+            - $ref: '#/components/schemas/CanonicalStatus'
+        raw_status:
+          type: string
+        mapping_alert_id:
+          type: string
+          nullable: true
+    IngestionAlert:
+      type: object
+      required:
+        - id
+        - order_id
+        - channel
+        - external_order_id
+        - event_id
+        - raw_status
+        - canonical_status
+        - detected_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        order_id:
+          type: string
+        channel:
+          $ref: '#/components/schemas/Channel'
+        external_order_id:
+          type: string
+        event_id:
+          type: string
+        raw_status:
+          type: string
+        canonical_status:
+          type: string
+        detected_at:
+          type: string
+          format: date-time
+        resolved_at:
+          type: string
+          format: date-time
+          nullable: true
+    IngestionAlertList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/IngestionAlert'
+        next_cursor:
+          type: string
+          nullable: true
+    FieldError:
+      type: object
+      required: [field, message]
+      properties:
+        field:
+          type: string
+        message:
+          type: string
+    Problem:
+      type: object
+      required: [type, title, status, code]
+      properties:
+        type:
+          type: string
+        title:
+          type: string
+        status:
+          type: integer
+        detail:
+          type: string
+        code:
+          type: string
+        errors:
+          type: array
+          items:
+            $ref: '#/components/schemas/FieldError'

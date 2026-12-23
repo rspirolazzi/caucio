@@ -1,0 +1,254 @@
+services:
+  postgres-platform:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_PLATFORM_USER:-admin_api}
+      POSTGRES_PASSWORD: ${POSTGRES_PLATFORM_PASSWORD:?POSTGRES_PLATFORM_PASSWORD is required}
+      POSTGRES_DB: platform
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres-platform-data:/var/lib/postgresql/data
+    networks: [platform]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d platform"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  postgres-tenants:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_TENANTS_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_TENANTS_PASSWORD:?POSTGRES_TENANTS_PASSWORD is required}
+      POSTGRES_DB: postgres
+    volumes:
+      - postgres-tenants-data:/var/lib/postgresql/data
+    networks: [platform]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    networks: [platform]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  admin-fastapi:
+    build:
+      context: ../../apps/admin-api
+      dockerfile: Dockerfile
+    env_file: ../../apps/admin-api/.env
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_PLATFORM_USER:-admin_api}:${POSTGRES_PLATFORM_PASSWORD}@postgres-platform:5432/platform
+      TENANTS_ADMIN_DATABASE_URL: postgresql://${POSTGRES_TENANTS_USER:-postgres}:${POSTGRES_TENANTS_PASSWORD}@postgres-tenants:5432/postgres
+      REDIS_URL: redis://redis:6379/0
+      CELERY_BROKER_URL: redis://redis:6379/0
+      CELERY_RESULT_BACKEND: redis://redis:6379/0
+      WEBHOOKS_HOST: ${WEBHOOKS_HOST:-webhooks.localhost}
+      CONVOY_INTERNAL_URL: ${CONVOY_INTERNAL_URL:-http://convoy:5005}
+      N8N_WEBHOOK_BASE_URL: ${N8N_WEBHOOK_BASE_URL:-http://n8n:5678}
+      TRAEFIK_DYNAMIC_DIR: /app/traefik-dynamic
+    depends_on:
+      postgres-platform:
+        condition: service_healthy
+      postgres-tenants:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks: [platform]
+    ports:
+      - "8000:8000"
+    volumes:
+      - admin-secrets:/app/secrets
+    command: ["uvicorn", "admin_api.main:app", "--host", "0.0.0.0", "--port", "8000"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+
+  admin-worker:
+    build:
+      context: ../../apps/admin-api
+      dockerfile: Dockerfile
+    env_file: ../../apps/admin-api/.env
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_PLATFORM_USER:-admin_api}:${POSTGRES_PLATFORM_PASSWORD}@postgres-platform:5432/platform
+      TENANTS_ADMIN_DATABASE_URL: postgresql://${POSTGRES_TENANTS_USER:-postgres}:${POSTGRES_TENANTS_PASSWORD}@postgres-tenants:5432/postgres
+      REDIS_URL: redis://redis:6379/0
+      CELERY_BROKER_URL: redis://redis:6379/0
+      CELERY_RESULT_BACKEND: redis://redis:6379/0
+      N8N_TEMPLATE_DIR: /app/automation/n8n/templates
+      WEBHOOKS_HOST: ${WEBHOOKS_HOST:-webhooks.localhost}
+      CONVOY_INTERNAL_URL: ${CONVOY_INTERNAL_URL:-http://convoy:5005}
+      N8N_WEBHOOK_BASE_URL: ${N8N_WEBHOOK_BASE_URL:-http://n8n:5678}
+      TRAEFIK_DYNAMIC_DIR: /app/traefik-dynamic
+    depends_on:
+      postgres-platform:
+        condition: service_healthy
+      postgres-tenants:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks: [platform]
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ../../automation/n8n/templates:/app/automation/n8n/templates:ro
+      - admin-secrets:/app/secrets
+      - traefik-dynamic:/app/traefik-dynamic
+    command: ["celery", "-A", "admin_api.workers.celery_app", "worker", "-B", "-Q", "provisioning", "--loglevel=INFO", "--concurrency=1"]
+
+  # Integration profile: docker compose --profile integrations up -d
+  traefik:
+    profiles: ["integrations"]
+    image: traefik:v3.1
+    command:
+      - --providers.file.directory=/dynamic
+      - --providers.file.watch=true
+      - --entrypoints.web.address=:80
+      - --log.level=INFO
+      - --accesslog=true
+      - --api.dashboard=false
+    ports:
+      - "80:80"
+    volumes:
+      - traefik-dynamic:/dynamic:ro
+    networks: [platform]
+
+  postgres-convoy:
+    profiles: ["integrations"]
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_CONVOY_USER:-convoy}
+      POSTGRES_PASSWORD: ${POSTGRES_CONVOY_PASSWORD:?POSTGRES_CONVOY_PASSWORD is required}
+      POSTGRES_DB: convoy
+    volumes:
+      - postgres-convoy-data:/var/lib/postgresql/data
+    networks: [platform]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d convoy"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  convoy-migrate:
+    profiles: ["integrations"]
+    image: frain/convoy:latest
+    command: ["convoy", "migrate", "up"]
+    environment:
+      CONVOY_DATABASE_DSN: postgres://${POSTGRES_CONVOY_USER:-convoy}:${POSTGRES_CONVOY_PASSWORD}@postgres-convoy:5432/convoy
+      CONVOY_REDIS_HOST: redis
+      CONVOY_REDIS_PORT: "6379"
+      CONVOY_REDIS_DATABASE: "1"
+    depends_on:
+      postgres-convoy:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks: [platform]
+
+  convoy:
+    profiles: ["integrations"]
+    image: frain/convoy:latest
+    command: ["convoy", "server"]
+    environment:
+      CONVOY_DATABASE_DSN: postgres://${POSTGRES_CONVOY_USER:-convoy}:${POSTGRES_CONVOY_PASSWORD}@postgres-convoy:5432/convoy
+      CONVOY_REDIS_HOST: redis
+      CONVOY_REDIS_PORT: "6379"
+      CONVOY_REDIS_DATABASE: "1"
+      CONVOY_HOST: http://convoy:5005
+      CONVOY_SIGNUP_ENABLED: "false"
+      CONVOY_JWT_SECRET: ${CONVOY_JWT_SECRET:?CONVOY_JWT_SECRET is required}
+      CONVOY_JWT_REFRESH_SECRET: ${CONVOY_JWT_REFRESH_SECRET:?CONVOY_JWT_REFRESH_SECRET is required}
+      CONVOY_LOGGER_LEVEL: info
+      CONVOY_ANALYTICS_ENABLED: "false"
+    ports:
+      - "5005:5005"
+    depends_on:
+      postgres-convoy:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      convoy-migrate:
+        condition: service_completed_successfully
+    networks: [platform]
+
+  postgres-n8n:
+    profiles: ["integrations"]
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_N8N_USER:-n8n}
+      POSTGRES_PASSWORD: ${POSTGRES_N8N_PASSWORD:?POSTGRES_N8N_PASSWORD is required}
+      POSTGRES_DB: n8n
+    volumes:
+      - postgres-n8n-data:/var/lib/postgresql/data
+    networks: [platform]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d n8n"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  n8n:
+    profiles: ["integrations"]
+    image: n8nio/n8n:latest
+    environment:
+      DB_TYPE: postgresdb
+      DB_POSTGRESDB_HOST: postgres-n8n
+      DB_POSTGRESDB_PORT: "5432"
+      DB_POSTGRESDB_DATABASE: n8n
+      DB_POSTGRESDB_USER: ${POSTGRES_N8N_USER:-n8n}
+      DB_POSTGRESDB_PASSWORD: ${POSTGRES_N8N_PASSWORD}
+      N8N_HOST: n8n.localhost
+      N8N_PORT: "5678"
+      N8N_PROTOCOL: http
+      WEBHOOK_URL: http://n8n:5678/
+      N8N_EDITOR_BASE_URL: http://localhost:5678
+      N8N_BASIC_AUTH_ACTIVE: "true"
+      N8N_BASIC_AUTH_USER: ${N8N_BASIC_AUTH_USER:-admin}
+      N8N_BASIC_AUTH_PASSWORD: ${N8N_BASIC_AUTH_PASSWORD:?N8N_BASIC_AUTH_PASSWORD is required}
+      N8N_SECURE_COOKIE: "false"
+      N8N_ENCRYPTION_KEY: ${N8N_ENCRYPTION_KEY:?N8N_ENCRYPTION_KEY is required}
+      N8N_BLOCK_ENV_ACCESS_IN_NODE: "false"
+      N8N_RUNNERS_ENABLED: "true"
+      # The signature Code node uses Node's built-in crypto module. n8n restricts
+      # require() unless the module is explicitly allowlisted for task runners.
+      NODE_FUNCTION_ALLOW_BUILTIN: crypto
+      N8N_RUNNERS_ALLOWED_BUILT_IN_MODULES: crypto
+      N8N_ENFORCE_SETTINGS_FILE_PERMISSIONS: "true"
+      N8N_DIAGNOSTICS_ENABLED: "false"
+      N8N_VERSION_NOTIFICATIONS_ENABLED: "false"
+      N8N_TEMPLATES_ENABLED: "false"
+      GENERIC_TIMEZONE: UTC
+      TZ: UTC
+    ports:
+      - "5678:5678"
+    volumes:
+      - n8n-data:/home/node/.n8n
+    depends_on:
+      postgres-n8n:
+        condition: service_healthy
+    networks: [platform]
+
+volumes:
+  postgres-platform-data:
+  postgres-tenants-data:
+  admin-secrets:
+  traefik-dynamic:
+  postgres-convoy-data:
+  postgres-n8n-data:
+  n8n-data:
+
+networks:
+  platform:
+    name: platform
+    driver: bridge
