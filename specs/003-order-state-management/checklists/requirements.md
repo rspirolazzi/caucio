@@ -13,7 +13,7 @@
 
 ## Requirement Completeness
 
-- [ ] No [NEEDS CLARIFICATION] markers remain
+- [x] No [NEEDS CLARIFICATION] markers remain
 - [x] Requirements are testable and unambiguous
 - [x] Success criteria are measurable
 - [x] Success criteria are technology-agnostic (no implementation details)
@@ -31,11 +31,11 @@
 
 ## Notes
 
-- 15/16 ítems aprobados. El único pendiente es la pregunta abierta 1, 2 y 3; están agrupadas para
-  `/speckit-clarify`.
+- **16/16 ítems aprobados.**
+- Las tres preguntas abiertas de SPEC-003 (reemplazo de estados canónicos, pedidos existentes y roles
+  habilitados para transiciones) se resolvieron en la sesión de clarificación del 2026-12-23 y quedan
+  registradas en `Clarifications` del spec.
 - Las referencias a Medusa, n8n y al OMS son límites de dominio fijados por la Constitución y el
   Spec Maestro, no detalles de implementación de código.
 - La duda de labels solo en español o clave en inglés + label en español quedó resuelta por la
   Constitución: clave en inglés y label en español; se registra como supuesto.
-- La política de reemplazo, el tratamiento de pedidos existentes y los roles habilitados para
-  transiciones requieren decisión antes de `/speckit-plan`.

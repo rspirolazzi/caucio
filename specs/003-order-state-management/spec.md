@@ -15,6 +15,14 @@ transiciones válidas, el historial de cambios y el mapeo versionado de estados 
 a estados canónicos. No define la interfaz visual de los paneles (SPEC-005/006), las notificaciones
 (SPEC-004), los reportes (SPEC-009) ni los perfiles de estados nativos de cada partner (SPEC-007).
 
+## Clarifications
+
+### Session 2026-12-23
+
+- Q: ¿Los estados custom pueden reemplazar estados canónicos o solo agregarse, y si pueden reemplazar, el reemplazo se define por tenant o por flujo? → A: Ambos; el reemplazo se define por tenant.
+- Q: Al agregar un estado custom entre estados existentes, ¿qué debe pasar con los pedidos que ya están en un estado posterior: se migran, conservan su estado actual, o se rechaza el cambio de catálogo? → A: Solo pedidos nuevos; los pedidos existentes conservan su versión de catálogo, estado e historial.
+- Q: Además del sistema de ingesta, ¿qué roles de usuario pueden ejecutar transiciones de estado: solo admin y write, también read, o solo admin? → A: admin y write; read solo consulta.
+
 ## Escenarios de usuario y pruebas *(obligatorio)*
 
 ### Historia de usuario 1 — Catálogo canónico disponible en cada tenant (Prioridad: P1)
@@ -61,8 +69,9 @@ uno ve y usa solo los suyos, mientras el flujo canónico de los demás permanece
    B no se modifica.
 2. **Dado** un estado custom de un tenant, **cuando** se consulta su definición, **entonces** tiene
    una clave en inglés y un label en español, y una posición explícita en el flujo del tenant.
-3. **Dado** un estado custom declarado como reemplazo, **cuando** se configura el flujo del tenant,
-   **entonces** el reemplazo se aplica según la definición que se acuerde en la pregunta abierta 1.
+3. **Dado** un estado custom declarado como reemplazo por el tenant, **cuando** se configura el flujo
+   del tenant, **entonces** el estado custom ocupa el lugar del estado canónico reemplazado dentro
+   de ese tenant, sin afectar a los demás.
 4. **Dado** un cambio de estados custom en el tenant A, **cuando** finaliza la operación, **entonces**
    el catálogo de B y los pedidos de B no se ven afectados.
 
@@ -70,8 +79,9 @@ uno ve y usa solo los suyos, mientras el flujo canónico de los demás permanece
 
 ### Historia de usuario 3 — Transiciones válidas y trazabilidad (Prioridad: P1)
 
-Como sistema y como usuario autorizado del tenant, quiero que solo se permitan transiciones definidas
-y que cada cambio registre quién lo hizo, desde qué estado, a qué estado, por qué canal y cuándo,
+Como sistema y como usuario con rol `admin` o `write` del tenant, quiero que solo se permitan
+transiciones definidas y que cada cambio registre quién lo hizo, desde qué estado, a qué estado, por
+qué canal y cuándo,
 para mantener la integridad del pedido y poder auditar su recorrido.
 
 **Por qué esta prioridad**: una transición inválida modifica la operación del negocio y una
@@ -96,6 +106,8 @@ el pedido ni el historial.
 4. **Dado** un cambio originado por la ingesta automática, **cuando** se registra la transición,
    **entonces** `changed_by` identifica al sistema y `channel` identifica el canal de origen. Si el
    cambio lo origina un usuario, `changed_by` lo identifica a él.
+5. **Dado** un usuario con rol `read`, **cuando** intenta iniciar una transición, **entonces** se
+   rechaza por falta de permiso, el estado no cambia y no se agrega historial.
 
 ---
 
@@ -131,9 +143,11 @@ la versión de la tabla usada.
 ### Casos límite
 
 - Se agrega un estado custom "preparado" entre `IN_PREPARATION` y `READY` cuando ya existen pedidos
-  en `READY`: debe definirse si se migran, si conservan su estado o si el cambio se rechaza.
+  en `READY`: los pedidos existentes conservan su versión de catálogo, estado e historial; el nuevo
+  estado solo aplica a pedidos nuevos.
 - Se reemplaza un estado canónico cuando ya existen pedidos en ese estado o en estados posteriores:
-  el catálogo y el historial no pueden quedar inconsistentes.
+  los pedidos existentes conservan su versión y su estado; el reemplazo aplica a pedidos nuevos, y
+  el catálogo y el historial no quedan inconsistentes.
 - Se intenta reemplazar `CREATED` o un estado de cierre: la validez de esa operación depende de la
   semántica de reemplazo acordada.
 - Se desactiva o elimina un estado custom que ya fue usado por pedidos o que es origen/destino de
@@ -149,8 +163,8 @@ la versión de la tabla usada.
   igual.
 - Falla la definición de estados custom durante el provisioning de un tenant.
 - Una versión de la tabla de mapeo se revierte o se reemplaza mientras hay eventos en vuelo.
-- Un pedido importado antes de agregar un estado custom queda en un estado que ya no es parte del
-  flujo actual.
+- Un pedido importado antes de agregar un estado custom conserva la versión de catálogo con la que
+  fue creado, aunque el estado ya no forme parte del flujo vigente para pedidos nuevos.
 
 ## Requisitos *(obligatorio)*
 
@@ -166,8 +180,8 @@ la versión de la tabla usada.
   modificación posterior.
 - **FR-005**: Un estado custom DEBE tener una clave en inglés, un label en español y una posición
   explícita en el flujo del tenant.
-- **FR-006**: Un estado custom DEBE poder ser adicional; la posibilidad y el alcance del reemplazo de
-  un estado canónico están pendientes de la pregunta abierta 1.
+- **FR-006**: Un estado custom DEBE poder ser adicional o reemplazar un estado canónico del flujo del
+  tenant. El reemplazo DEBE definirse por tenant, no por flujo individual.
 - **FR-007**: Las definiciones de estados custom DEBEN ser propias de cada tenant y no pueden
   afectar a otro tenant.
 - **FR-008**: Cada tenant DEBE tener un flujo de transiciones permitidas; solo las transiciones
@@ -176,8 +190,8 @@ la versión de la tabla usada.
   `INVALID_STATE_TRANSITION` y no debe modificar ni el estado del pedido ni su historial.
 - **FR-010**: Toda transición aceptada DEBE registrar `from_status`, `to_status`, `changed_by`,
   `channel` y `timestamp`.
-- **FR-011**: `changed_by` DEBE distinguir a un usuario de un sistema; los roles habilitados para
-  iniciar transiciones están pendientes de la pregunta abierta 3.
+- **FR-011**: `changed_by` DEBE distinguir a un usuario de un sistema. Solo los roles `admin` y
+  `write` pueden iniciar transiciones; `read` solo consulta el catálogo y el historial.
 - **FR-012**: El historial de estados DEBE ser de solo agregado: las entradas no se editan ni se
   eliminan y se conservan con el tenant.
 - **FR-013**: El historial DEBE ser consultable por pedido en orden cronológico y estar disponible
@@ -191,9 +205,9 @@ la versión de la tabla usada.
   identificar la versión de la tabla de mapeo aplicada.
 - **FR-017**: Un estado nativo desconocido DEBE seguir el comportamiento de mapeo faltante de
   SPEC-002 y no DEBE inventar un estado final nuevo.
-- **FR-018**: El agregado, cambio o baja de un estado DEBE dejar un resultado determinista para los
-  pedidos existentes y su historial; la política de migración de pedidos existentes está pendiente
-  de la pregunta abierta 2.
+- **FR-018**: Cada pedido DEBE quedar asociado a la versión del catálogo vigente cuando se creó. Los
+  cambios de catálogo DEBEN aplicar solo a pedidos nuevos; los pedidos existentes conservan su
+  versión, estado e historial y no se reescriben.
 - **FR-019**: Los estados custom DEBEN poder modificarse sin afectar otros tenants, y cada cambio
   DEBE quedar identificado y versionado.
 - **FR-020**: Las claves de estado DEBEN ser únicas dentro de cada tenant; una colisión con un estado
@@ -241,8 +255,9 @@ la versión de la tabla usada.
   el 100 % devuelve las entradas en orden cronológico con los campos completos.
 - **SC-007**: El 100 % de los payloads de prueba de cada canal con un `raw_status` cubierto por su
   tabla vigente se convierten al estado canónico esperado, conservando el `raw_status`.
-- **SC-008**: El 100 % de los pedidos existentes permanece consultable y conserva su historial
-  después de un cambio de catálogo, sin que su estado sea reescrito silenciosamente.
+- **SC-008**: El 100 % de los pedidos existentes permanece consultable y conserva su versión de
+  catálogo, su estado y su historial después de un cambio de catálogo, sin ser reescrito
+  silenciosamente.
 - **SC-009**: El 100 % de las modificaciones de estados custom de un tenant se reflejan solo en ese
   tenant y quedan identificadas en su definición vigente.
 - **SC-010**: El 100 % de los pedidos con un `raw_status` desconocido quedan marcados como mapeo
@@ -259,8 +274,8 @@ la versión de la tabla usada.
   las capacidades y datos que consumen.
 - Los perfiles reales de estados nativos de PedidosYa, Rappi, Mercado Libre, Glovo, Uber Eats y
   Cabify (SPEC-007); esta especificación define el mecanismo de mapeo versionado.
-- La migración masiva de pedidos históricos entre catálogos de estados queda condicionada por la
-  pregunta abierta 2.
+- La migración masiva de pedidos históricos entre versiones de catálogo; los pedidos existentes
+  conservan la versión de origen.
 
 ## Supuestos
 
@@ -272,12 +287,14 @@ la versión de la tabla usada.
 - `CANCELLED` y `FAILED` son terminales por defecto; un tenant puede definir transiciones salientes
   explícitas si su flujo lo requiere.
 - El historial es de solo agregado y se conserva mientras exista el tenant.
-- Los cambios de catálogo se realizan por el operador de plataforma con permiso administrativo; los
-  roles de usuario habilitados para transiciones están pendientes de la pregunta abierta 3.
+- Los cambios de catálogo se realizan por el operador de plataforma con permiso administrativo;
+  `admin` y `write` pueden iniciar transiciones y `read` solo consulta el catálogo y el historial.
 - Los estados custom pueden definirse al provisionar el tenant o en una modificación posterior, y
   requieren una nueva definición vigente para su instancia OMS.
-- Los pedidos y el historial existentes no se reescriben silenciosamente cuando cambia el catálogo;
-  la política exacta para pedidos en estados posteriores está pendiente de la pregunta abierta 2.
+- Los estados custom pueden ser adicionales o reemplazar un estado canónico; el reemplazo se define
+  a nivel de tenant.
+- Cada pedido conserva la versión del catálogo con la que fue creado; los cambios de catálogo
+  aplican solo a pedidos nuevos y no reescriben el estado ni el historial existentes.
 - Las tablas de mapeo de estados nativos son propiedad de la automatización de ingesta del tenant y
   su contenido específico por partner se completa en SPEC-007.
 - El Panel Admin y el Panel Usuario consumen catálogo e historial; sus interfaces se implementan en
@@ -296,8 +313,4 @@ la versión de la tabla usada.
 - **SPEC-007**: define los perfiles de estados nativos por partner.
 - **SPEC-009**: reportes sobre estados e historial.
 
-## Preguntas abiertas para `/speckit-clarify`
 
-- `[NEEDS CLARIFICATION: ¿Los estados custom pueden reemplazar un estado canónico o solo agregarse? Si pueden reemplazar, ¿el reemplazo es por tenant o por flujo?]`
-- `[NEEDS CLARIFICATION: Al agregar un estado custom entre estados existentes, ¿qué ocurre con los pedidos que ya están en un estado posterior: se migran, conservan su estado actual y el cambio aplica solo a pedidos nuevos, o se rechaza el cambio de catálogo?]`
-- `[NEEDS CLARIFICATION: ¿Qué roles pueden ejecutar transiciones de estado: solo admin y write, o también read puede disparar alguna?]`
