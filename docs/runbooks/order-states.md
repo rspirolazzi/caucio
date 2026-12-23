@@ -130,4 +130,9 @@ sistema de ingesta se registra con `changed_by_type=system`.
 - Historial: prueba de servicio con 1000 filas y páginas de 200; p95 por debajo de 2 s.
 - Imágenes `admin-api:local` y `medusa-tenant:local` construidas; `docker compose config` válido con
   el archivo de ejemplo y un `.env` local temporal.
-- Smoke real T061: pendiente de un stack con credenciales de bootstrap.
+- Smoke real T061: **no ejecutado**. El stack local está en `INTEGRATIONS_MODE=fake` y no tiene
+  contenedores reales de Keygate, Convoy, n8n ni Traefik; faltan además las credenciales de
+  bootstrap (por ejemplo `CONVOY_PERSONAL_API_KEY`/`CONVOY_ORGANISATION_ID`). Un intento de arrancar
+  el `medusa-tenant:local` real contra una base temporal falló durante las migraciones de módulos
+  con un timeout de conexión a PostgreSQL; requiere diagnóstico del stack real antes de completar
+  la prueba. El smoke de la API interna de estados no se considera evidencia del pipeline completo.
