@@ -314,6 +314,34 @@ components:
           uniqueItems: true
           items:
             $ref: '#/components/schemas/InitialUser'
+        order_states:
+          type: array
+          maxItems: 100
+          description: Estados custom opcionales que se aplican como versión 2 del catálogo durante el provisioning.
+          items:
+            $ref: '#/components/schemas/OrderStateChange'
+    OrderStateChange:
+      type: object
+      additionalProperties: false
+      required: [code, label, action]
+      properties:
+        code:
+          type: string
+          pattern: '^[A-Z][A-Z0-9_]*$'
+          maxLength: 64
+        label:
+          type: string
+          minLength: 1
+          maxLength: 128
+        action:
+          type: string
+          enum: [add, replace]
+        after:
+          type: string
+          maxLength: 64
+        replaces_code:
+          type: string
+          maxLength: 64
     ChannelState:
       type: object
       required: [channel, credential_status]

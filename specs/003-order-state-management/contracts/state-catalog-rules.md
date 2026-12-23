@@ -29,15 +29,17 @@ Medusa y el motor de ingestión. Los endpoints concretos están en
   guarda el texto.
 - `kind`: `canonical` o `custom`.
 - `is_terminal`: `true` para `DELIVERED`, `CANCELLED` y `FAILED`. Los custom de flujo son no
-  terminales.
+  terminales, salvo un reemplazo de `DELIVERED`, que es un cierre exitoso terminal.
 - `position`/`sort_order`: posición en el flujo activo.
-- `replaces_code`: solo para un custom de reemplazo, y debe referenciar un canónico intermedio.
+- `replaces_code`: solo para un custom de reemplazo, y debe referenciar un canónico intermedio o
+  `DELIVERED`.
 
 ### Operaciones permitidas
 
 - **Adicional**: un estado custom se inserta después de un estado existente (`after`). Es no
   terminal.
-- **Reemplazo**: un estado custom sustituye a un canónico intermedio (`replaces_code`). El
+- **Reemplazo**: un estado custom sustituye a un canónico intermedio o `DELIVERED`
+  (`replaces_code`). El
   reemplazo es por tenant. El canónico reemplazado no aparece como estado activo de la versión
   nueva.
 - No se reemplazan `CREATED`, `CANCELLED` ni `FAILED`.
@@ -52,8 +54,8 @@ El grafo se deriva del flujo ordenado de la versión:
 - Los estados terminales no tienen aristas salientes.
 - Al insertar un custom entre `A` y `B`, la arista `A -> B` se reemplaza por `A -> custom` y
   `custom -> B`.
-- Al reemplazar un canónico intermedio, el custom ocupa su posición y se reconstruyen las aristas
-  adyacentes.
+- Al reemplazar un canónico intermedio o `DELIVERED`, el custom ocupa su posición y se reconstruyen
+  las aristas adyacentes.
 
 El flujo base de la versión 1 es:
 
@@ -108,7 +110,7 @@ con cierres `CANCELLED` y `FAILED` desde los estados no terminales.
 |---|---|---|
 | `INVALID_STATE_TRANSITION` | 422 | La arista `from -> to` no existe en la versión del pedido |
 | `INVALID_STATE_CATALOG` | 422 | La versión base no existe o el catálogo solicitado es inválido |
-| `STATE_REPLACEMENT_NOT_ALLOWED` | 422 | Se intenta reemplazar `CREATED` o un cierre, o un reemplazo encadenado |
+| `STATE_REPLACEMENT_NOT_ALLOWED` | 422 | Se intenta reemplazar `CREATED`, `CANCELLED` o `FAILED`, o un reemplazo encadenado |
 | `STATE_KEY_CONFLICT` | 409 | Clave duplicada o colisión en la versión |
 | `STATE_CATALOG_VERSION_CONFLICT` | 409 | `base_version` no es la versión activa esperada |
 | `STATE_NOT_FOUND` | 404 | Versión o estado inexistente |

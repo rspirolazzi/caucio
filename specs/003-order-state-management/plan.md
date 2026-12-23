@@ -61,7 +61,8 @@ una operación transaccional acotada al pedido y su historial; no se fija throug
 **Constraints**: Medusa es la única fuente de verdad; el catálogo y el historial no se duplican en
 la base de plataforma; la base y el runtime son por tenant; el historial es append-only; las reglas
 de estados y transiciones se versionan por tenant; los cambios de catálogo aplican solo a pedidos
-nuevos; `CREATED` y los cierres no se reemplazan; el mapeo de estados nativos sigue en n8n; los
+nuevos; `CREATED`, `CANCELLED` y `FAILED` no se reemplazan; un reemplazo de `DELIVERED` es un cierre
+terminal; el mapeo de estados nativos sigue en n8n; los
 roles `admin`/`write` y `read` se validan contra `panel_user`; los labels visibles son en español y
 las claves en inglés; no se generan archivos de migración de código por tenant; no se agregan
 servicios, secretos ni tablas de plataforma para el catálogo.

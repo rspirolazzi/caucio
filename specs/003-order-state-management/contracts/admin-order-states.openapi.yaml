@@ -228,13 +228,14 @@ components:
           enum: [canonical, custom]
         is_terminal:
           type: boolean
+          description: true para los cierres y para un custom que reemplaza DELIVERED.
         position:
           type: integer
           minimum: 1
         replaces_code:
           type: string
           nullable: true
-          description: Canónico intermedio reemplazado por este custom.
+          description: Canónico intermedio o DELIVERED reemplazado por este custom.
     StateTransition:
       type: object
       required: [from, to]
@@ -264,7 +265,7 @@ components:
         replaces_code:
           type: string
           nullable: true
-          description: Canónico intermedio a sustituir cuando action=replace.
+          description: Canónico intermedio o DELIVERED a sustituir cuando action=replace.
     CatalogVersionRequest:
       type: object
       required: [base_version, states]

@@ -9,22 +9,79 @@ from tests.node_helpers import ROOT, run_node_json
 MEDUSA_ROOT = ROOT / "apps" / "medusa-tenant"
 
 
-def test_medusa_order_service_upsert_and_alert_contract() -> None:
+def test_medusa_order_service_upsert_catalog_and_history_contract() -> None:
     service = (MEDUSA_ROOT / "src" / "services" / "order-ingestion.ts").as_uri()
     script = f"""
 const {{ upsertIngestedOrder, listMappingAlerts }} = await import({json.dumps(service)});
-const calls = [];
+const edges = new Set([
+  "CREATED->IN_PREPARATION", "IN_PREPARATION->READY", "READY->IN_TRANSIT",
+  "IN_TRANSIT->DELIVERED", "CREATED->CANCELLED", "CREATED->FAILED",
+  "IN_PREPARATION->CANCELLED", "IN_PREPARATION->FAILED", "READY->CANCELLED",
+  "READY->FAILED", "IN_TRANSIT->CANCELLED", "IN_TRANSIT->FAILED",
+]);
+const state = {{ existing: false, canonical: "CREATED", version: 1, mappingVersion: null }};
+const history = [];
 const created = [];
 const updated = [];
-const state = {{ existing: false, canonical: "CREATED" }};
+const createdOrders = [];
 const pool = {{
   query: async (sql, params) => {{
-    calls.push({{ sql, params }});
-    if (sql.startsWith("SELECT")) return {{ rows: state.existing ? [{{ id: "order-existing" }}] : [] }};
-    if (sql.startsWith("UPDATE")) return {{ rows: [{{ canonical_status: state.canonical }}] }};
-    if (sql.startsWith("INSERT")) return {{ rows: [{{ id: "alert-1" }}] }};
+    if (sql.includes('FROM "order"') && sql.includes('WHERE channel = $1')) {{
+      return {{ rows: state.existing ? [{{ id: "order-existing", canonical_status: state.canonical, state_catalog_version: state.version }}] : [] }};
+    }}
+    if (sql.includes('SELECT version FROM order_state_catalog_version')) return {{ rows: [{{ version: 1 }}] }};
+    if (sql.includes('FROM order_state_transition')) {{
+      return {{ rows: edges.has(`${{params[1]}}->${{params[2]}}`) ? [{{ one: 1 }}] : [] }};
+    }}
+    if (sql.includes('SELECT canonical_status, state_catalog_version, mapping_version')) {{
+      return {{ rows: [{{ canonical_status: state.canonical, state_catalog_version: state.version, mapping_version: state.mappingVersion }}] }};
+    }}
+    if (sql.startsWith('INSERT INTO order_ingestion_alert')) return {{ rows: [{{ id: "alert-1" }}] }};
     return {{ rows: [] }};
   }},
+  connect: async () => ({{
+    query: async (sql, params) => {{
+      if (["BEGIN", "COMMIT", "ROLLBACK"].includes(sql)) return {{ rows: [] }};
+      if (sql.includes('FROM "order"') && sql.includes('FOR UPDATE')) {{
+        return {{ rows: [{{ id: state.existing ? "order-existing" : "order-new", canonical_status: state.canonical, state_catalog_version: state.version, channel: "rappi" }}] }};
+      }}
+      if (sql.startsWith('UPDATE "order"')) {{
+        if (sql.includes('SET canonical_status = $1, updated_at = NOW()')) {{
+          state.canonical = params[0];
+        }} else {{
+          if (params[7]) state.canonical = "CREATED";
+          if (params[7]) state.version = params[8];
+          state.mappingVersion = params[12];
+        }}
+        return {{ rows: [] }};
+      }}
+      if (sql.includes("VALUES ($1, NULL, 'CREATED'")) {{
+        const row = {{ id: "history-creation", order_id: params[0], from_status: null, to_status: "CREATED", changed_by: "system", changed_by_type: "system", channel: params[1], event_id: params[2], idempotency_key: null, catalog_version: params[3], reason: "creation", metadata: null, occurred_at: new Date().toISOString() }};
+        if (!history.some((item) => item.id === row.id)) history.push(row);
+        return {{ rows: [{{ id: row.id }}] }};
+      }}
+      if (sql.startsWith('INSERT INTO order_status_history') && sql.includes('RETURNING *')) {{
+        const row = {{ id: `history-${{history.length + 1}}`, order_id: params[0], from_status: params[1], to_status: params[2], changed_by: params[3], changed_by_type: params[4], channel: params[5], event_id: params[6], idempotency_key: params[7], catalog_version: params[8], reason: params[9], metadata: null, occurred_at: new Date().toISOString() }};
+        history.push(row);
+        return {{ rows: [row] }};
+      }}
+      if (sql.startsWith('SELECT * FROM order_status_history') && sql.includes('idempotency_key')) return {{ rows: [] }};
+      if (sql.startsWith('SELECT * FROM order_status_history') && sql.includes('event_id')) {{
+        const row = history.find((item) => item.order_id === params[0] && item.event_id === params[1] && item.to_status === params[2]);
+        return {{ rows: row ? [row] : [] }};
+      }}
+      if (sql.startsWith('SELECT * FROM order_status_history')) {{
+        const row = history.filter((item) => item.order_id === params[0]).at(-1);
+        return {{ rows: row ? [row] : [] }};
+      }}
+      if (sql.startsWith('SELECT id FROM order_status_history')) return {{ rows: [] }};
+      if (sql.startsWith('SELECT * FROM order_state_transition') || sql.includes('FROM order_state_transition')) {{
+        return {{ rows: edges.has(`${{params[1]}}->${{params[2]}}`) ? [{{ one: 1 }}] : [] }};
+      }}
+      return {{ rows: [] }};
+    }},
+    release() {{}},
+  }}),
 }};
 const orderService = {{
   createOrders: async (data) => {{ created.push(data); return {{ id: "order-new" }}; }},
@@ -32,32 +89,41 @@ const orderService = {{
 }};
 const payload = {{
   event_id: "evt-1", channel: "rappi", external_order_id: "R-1",
-  raw_status: "unknown", mapping_missing: true, status: null,
+  raw_status: "unknown", mapping_missing: true, status: null, mapping_version: "test-v1",
   customer: {{ email: "buyer@example.test" }},
   items: [{{ external_item_id: "i-1", title: "Pizza", quantity: 1, unit_price: 10 }}],
   total: 10, currency: "ars",
 }};
 const createdResult = await upsertIngestedOrder(orderService, pool, payload);
 state.existing = true;
-state.canonical = "CREATED";
-const updatePayload = {{ ...payload, event_id: "evt-2", raw_status: "ready", mapping_missing: false }};
+const updatePayload = {{ ...payload, event_id: "evt-2", raw_status: "in_preparation", mapping_missing: false, status: "IN_PREPARATION" }};
 const updateResult = await upsertIngestedOrder(orderService, pool, updatePayload);
+state.existing = false;
+const invalidPayload = {{ ...payload, event_id: "evt-invalid", external_order_id: "R-INVALID", status: "READY", mapping_missing: false }};
+let invalidCode = null;
+try {{
+  await upsertIngestedOrder(orderService, pool, invalidPayload);
+}} catch (error) {{
+  invalidCode = error.code;
+}}
 const alertPool = {{ query: async () => ({{ rows: [{{ id: "a-1", order_id: "o-1", channel: "rappi", external_order_id: "R-1", event_id: "evt-1", raw_status: "unknown", canonical_status: "CREATED", detected_at: "2026-01-01T00:00:00Z", resolved_at: null }}] }}) }};
 const alerts = await listMappingAlerts(alertPool, {{ channel: "rappi", resolved: false, limit: 10 }});
-console.log(JSON.stringify({{ createdResult, updateResult, calls, created, updated, alerts }}));
+console.log(JSON.stringify({{ createdResult, updateResult, invalidCode, history, created, updated, alerts }}));
 """
     result = run_node_json(script, extra_args=["--experimental-strip-types"])
     assert result["createdResult"]["created"] is True
-    assert result["createdResult"]["mapping_alert_id"] == "alert-1"
     assert result["createdResult"]["status"] == "CREATED"
+    assert result["createdResult"]["state_catalog_version"] == 1
+    assert result["createdResult"]["mapping_version"] == "test-v1"
+    assert result["createdResult"]["mapping_alert_id"] == "alert-1"
     assert result["updateResult"]["updated"] is True
+    assert result["updateResult"]["status"] == "IN_PREPARATION"
+    assert result["invalidCode"] == "INVALID_STATE_TRANSITION"
     assert len(result["created"]) == 1
     assert result["created"][0]["currency_code"] == "ars"
     assert result["created"][0]["items"][0]["title"] == "Pizza"
     assert result["updated"][0]["id"] == "order-existing"
-    update_sql = next(call["sql"] for call in result["calls"] if call["sql"].startswith("UPDATE"))
-    assert "COALESCE(canonical_status, 'CREATED')" in update_sql
-    assert "COALESCE($9, canonical_status)" in update_sql
+    assert [entry["to_status"] for entry in result["history"]] == ["CREATED", "IN_PREPARATION"]
     assert result["alerts"][0]["canonical_status"] == "CREATED"
 
 

@@ -274,6 +274,7 @@ components:
           enum: [canonical, custom]
         is_terminal:
           type: boolean
+          description: true para los cierres y para un custom que reemplaza DELIVERED.
         position:
           type: integer
           minimum: 1
@@ -308,6 +309,7 @@ components:
         replaces_code:
           type: string
           nullable: true
+          description: Canónico intermedio o DELIVERED a sustituir.
     CreateCatalogVersionRequest:
       type: object
       required: [client_request_id, base_version, states]

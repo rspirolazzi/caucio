@@ -85,7 +85,7 @@ GET /admin/tenants/{tenant_id}/order-states
 Authorization: Bearer <token-platform-admin>
 ```
 
-Para agregar otro estado o reemplazar un canónico intermedio:
+Para agregar otro estado o reemplazar un canónico intermedio o `DELIVERED` (cierre terminal):
 
 ```http
 POST /admin/tenants/{tenant_id}/order-states
@@ -220,20 +220,23 @@ Ambas operaciones deben fallar.
 cd apps/admin-api
 .venv/Scripts/python -m pytest -q \
   tests/unit/test_order_state_catalog.py \
-  tests/integration/test_order_state_catalog.py \
+  tests/unit/test_order_normalization.py \
+  tests/integration/test_order_state_transitions.py \
   tests/contract/test_admin_order_states.py \
   tests/contract/test_medusa_order_states.py \
-  tests/integration/test_order_state_migration.py \
-  tests/unit/test_order_state_transitions.py \
-  tests/integration/test_n8n_state_mapping.py
+  tests/contract/test_medusa_order_ingestion.py \
+  tests/contract/test_n8n_state_mapping.py \
+  tests/integration/test_n8n_state_mapping.py \
+  tests/integration/test_order_state_migration.py
 
-.venv/Scripts/python -m ruff check .
+.venv/Scripts/python -m ruff check src tests
 .venv/Scripts/python -m mypy src
 ```
 
-Los nombres de archivo son los previstos por esta planificación; `/speckit-tasks` los materializa.
 La prueba de la migración se ejecuta contra PostgreSQL 16; si el entorno de pytest no accede al
-daemon de Docker, se omite y se valida manualmente con el SQL de la migración.
+daemon de Docker, se omite y se valida manualmente con el SQL de la migración. La migración también
+se valida en un contenedor PostgreSQL 16 con el SQL extraído de
+`apps/medusa-tenant/src/migrations/Migration20260101000002.ts`.
 
 ## Criterios de salida
 

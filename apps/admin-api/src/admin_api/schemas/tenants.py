@@ -9,6 +9,7 @@ from admin_api.domain.channels import Channel, CredentialStatus
 from admin_api.domain.ingestion import SourceConfigStatus
 from admin_api.domain.provisioning import PanelUserRole
 from admin_api.domain.tenant import TenantStatus
+from admin_api.schemas.order_states import StateChange
 
 
 class InitialUser(BaseModel):
@@ -26,6 +27,7 @@ class TenantCreateRequest(BaseModel):
     plan_code: str = Field(min_length=1, max_length=64)
     channels: list[Channel] = Field(min_length=1)
     initial_users: list[InitialUser] = Field(default_factory=list, max_length=3)
+    order_states: list[StateChange] = Field(default_factory=list, max_length=100)
 
     @field_validator("channels")
     @classmethod
@@ -40,6 +42,14 @@ class TenantCreateRequest(BaseModel):
         emails = [str(user.email).lower() for user in value]
         if len(set(emails)) != len(emails):
             raise ValueError("initial_users emails must be unique")
+        return value
+
+    @field_validator("order_states")
+    @classmethod
+    def order_states_must_be_unique(cls, value: list[StateChange]) -> list[StateChange]:
+        codes = [state.code for state in value]
+        if len(set(codes)) != len(codes):
+            raise ValueError("order_states codes must be unique")
         return value
 
 

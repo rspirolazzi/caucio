@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import uuid
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from typing import Any
 
 from admin_api.domain.channels import Channel
@@ -40,6 +41,10 @@ class FakeState:
     medusa_users: dict[str, list[dict[str, str]]] = field(default_factory=dict)
     medusa_orders: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
     medusa_order_alerts: list[dict[str, Any]] = field(default_factory=list)
+    medusa_order_state_catalogs: dict[str, list[dict[str, Any]]] = field(
+        default_factory=dict
+    )
+    medusa_order_history: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
     secrets: dict[str, tuple[str, int]] = field(default_factory=dict)
     traefik_routes: dict[str, dict[str, Any]] = field(default_factory=dict)
 
@@ -314,6 +319,7 @@ class FakeN8n:
                 "webhook_path": f"webhooks/{ctx.slug}/{channel.value}",
                 "credential_id": credential_ref.external_id if credential_ref else None,
                 "template_version": "fake-v1",
+                "mapping_version": (parameters or {}).get("mapping_version", "test-v1"),
             },
         )
 
@@ -522,6 +528,339 @@ class FakeMedusa:
         if resolved is False:
             alerts = [alert for alert in alerts if not alert.get("resolved_at")]
         return alerts[:limit]
+
+    _BASE_STATES = [
+        ("CREATED", "order.status.created", "Creado", False, 1),
+        ("IN_PREPARATION", "order.status.in_preparation", "En preparación", False, 2),
+        ("READY", "order.status.ready", "Listo / Preparado", False, 3),
+        ("IN_TRANSIT", "order.status.in_transit", "En viaje / Enviado", False, 4),
+        ("DELIVERED", "order.status.delivered", "Entregado", True, 5),
+        ("CANCELLED", "order.status.cancelled", "Cancelado", True, 6),
+        ("FAILED", "order.status.failed", "Fallido", True, 7),
+    ]
+
+    def _base_catalog(self, tenant_id: str) -> dict[str, Any]:
+        catalogs = self.state.medusa_order_state_catalogs.setdefault(tenant_id, [])
+        if catalogs:
+            return catalogs[0]
+        definitions = [
+            {
+                "code": code,
+                "label": label,
+                "kind": "canonical",
+                "is_terminal": terminal,
+                "position": position,
+                "replaces_code": None,
+            }
+            for code, _label_key, label, terminal, position in self._BASE_STATES
+        ]
+        catalog = {
+            "version": 1,
+            "base_version": None,
+            "active": True,
+            "source": "base",
+            "created_by": "system",
+            "created_at": datetime.now(UTC).isoformat(),
+            "notes": "Canonical base catalog",
+            "states": definitions,
+            "transitions": self._edges(definitions),
+            "client_request_id": None,
+        }
+        catalogs.append(catalog)
+        return catalog
+
+    @staticmethod
+    def _edges(definitions: list[dict[str, Any]]) -> list[dict[str, str]]:
+        closures = [item for item in definitions if item["code"] in {"CANCELLED", "FAILED"}]
+        flow = sorted(
+            [item for item in definitions if item["code"] not in {"CANCELLED", "FAILED"}],
+            key=lambda item: item["position"],
+        )
+        edges: dict[tuple[str, str], dict[str, str]] = {}
+        for index in range(len(flow) - 1):
+            edges[(flow[index]["code"], flow[index + 1]["code"])] = {
+                "from": flow[index]["code"],
+                "to": flow[index + 1]["code"],
+            }
+        for definition in flow:
+            if definition["is_terminal"]:
+                continue
+            for closure in closures:
+                edges[(definition["code"], closure["code"])] = {
+                    "from": definition["code"],
+                    "to": closure["code"],
+                }
+        return list(edges.values())
+
+    def _tenant_catalogs(self, instance_ref: ExternalRef) -> list[dict[str, Any]]:
+        tenant_id = self._instances.get(instance_ref.external_id)
+        if tenant_id is None:
+            raise IntegrationError("MEDUSA_NOT_AVAILABLE", "Unknown Medusa instance")
+        self._base_catalog(tenant_id)
+        return self.state.medusa_order_state_catalogs[tenant_id]
+
+    async def get_order_state_catalog(
+        self,
+        instance_ref: ExternalRef,
+        *,
+        version: int | None = None,
+        internal_token: str | None = None,
+    ) -> dict[str, Any]:
+        catalogs = self._tenant_catalogs(instance_ref)
+        if version is None:
+            active = next((item for item in catalogs if item["active"]), None)
+            if active is None:
+                raise IntegrationError("STATE_NOT_FOUND", "Active order state catalog not found")
+            return self._catalog_view(active)
+        selected = next((item for item in catalogs if item["version"] == version), None)
+        if selected is None:
+            raise IntegrationError("STATE_NOT_FOUND", "Order state catalog version not found")
+        return self._catalog_view(selected)
+
+    async def list_order_state_versions(
+        self,
+        instance_ref: ExternalRef,
+        *,
+        internal_token: str | None = None,
+    ) -> dict[str, Any]:
+        catalogs = self._tenant_catalogs(instance_ref)
+        return {
+            "items": [
+                {
+                    "version": item["version"],
+                    "base_version": item["base_version"],
+                    "active": item["active"],
+                    "source": item["source"],
+                    "created_by": item["created_by"],
+                    "created_at": item["created_at"],
+                    "notes": item["notes"],
+                }
+                for item in sorted(catalogs, key=lambda row: row["version"], reverse=True)
+            ]
+        }
+
+    @staticmethod
+    def _catalog_view(catalog: dict[str, Any]) -> dict[str, Any]:
+        return {
+            key: value
+            for key, value in catalog.items()
+            if key != "client_request_id"
+        }
+
+    async def create_order_state_catalog(
+        self,
+        instance_ref: ExternalRef,
+        payload: dict[str, Any],
+        *,
+        internal_token: str | None = None,
+    ) -> dict[str, Any]:
+        catalogs = self._tenant_catalogs(instance_ref)
+        client_request_id = payload.get("client_request_id")
+        replay = next(
+            (item for item in catalogs if item.get("client_request_id") == client_request_id),
+            None,
+        )
+        if replay is not None:
+            return self._catalog_view(replay)
+        active = next((item for item in catalogs if item["active"]), None)
+        if active is None or active["version"] != payload.get("base_version"):
+            raise IntegrationError(
+                "STATE_CATALOG_VERSION_CONFLICT",
+                "base_version is not the active catalog version",
+            )
+        definitions = [dict(item) for item in active["states"]]
+        changes = payload.get("states") or []
+        seen: set[str] = set()
+        for change in changes:
+            code = str(change.get("code", ""))
+            label = str(change.get("label", ""))
+            if not code or code in seen or any(item["code"] == code for item in definitions):
+                raise IntegrationError("STATE_KEY_CONFLICT", f"State code {code} already exists")
+            seen.add(code)
+            if code in {"CREATED", "CANCELLED", "FAILED"}:
+                raise IntegrationError(
+                    "STATE_REPLACEMENT_NOT_ALLOWED",
+                    "CREATED, CANCELLED and FAILED cannot be replaced",
+                )
+            if change.get("action") == "add":
+                after = change.get("after")
+                index = next(
+                    (idx for idx, item in enumerate(definitions) if item["code"] == after),
+                    None,
+                )
+                if index is None or definitions[index]["is_terminal"]:
+                    raise IntegrationError("INVALID_STATE_CATALOG", "invalid after")
+                definitions.insert(
+                    index + 1,
+                    {
+                        "code": code,
+                        "label": label,
+                        "kind": "custom",
+                        "is_terminal": False,
+                        "position": index + 2,
+                        "replaces_code": None,
+                    },
+                )
+            elif change.get("action") == "replace":
+                replaces = change.get("replaces_code")
+                index = next(
+                    (idx for idx, item in enumerate(definitions) if item["code"] == replaces),
+                    None,
+                )
+                if index is None:
+                    raise IntegrationError("INVALID_STATE_CATALOG", "unknown replaces_code")
+                target = definitions[index]
+                if target["kind"] != "canonical" or target["code"] in {
+                    "CREATED",
+                    "CANCELLED",
+                    "FAILED",
+                }:
+                    raise IntegrationError(
+                        "STATE_REPLACEMENT_NOT_ALLOWED",
+                        "Only canonical intermediate or DELIVERED states can be replaced",
+                    )
+                definitions[index] = {
+                    "code": code,
+                    "label": label,
+                    "kind": "custom",
+                    "is_terminal": target["code"] == "DELIVERED",
+                    "position": target["position"],
+                    "replaces_code": target["code"],
+                }
+            else:
+                raise IntegrationError("INVALID_STATE_CATALOG", "Unknown catalog action")
+        definitions.sort(key=lambda item: item["position"])
+        for index, definition in enumerate(definitions, start=1):
+            definition["position"] = index
+        next_version = max(item["version"] for item in catalogs) + 1
+        active["active"] = False
+        catalog = {
+            "version": next_version,
+            "base_version": active["version"],
+            "active": True,
+            "source": "custom",
+            "created_by": "platform",
+            "created_at": datetime.now(UTC).isoformat(),
+            "notes": payload.get("notes"),
+            "states": definitions,
+            "transitions": self._edges(definitions),
+            "client_request_id": client_request_id,
+        }
+        catalogs.append(catalog)
+        return self._catalog_view(catalog)
+
+    async def get_order_status_history(
+        self,
+        instance_ref: ExternalRef,
+        order_id: str,
+        *,
+        limit: int = 50,
+        cursor: str | None = None,
+        internal_token: str | None = None,
+    ) -> dict[str, Any]:
+        tenant_id = self._instances.get(instance_ref.external_id)
+        if tenant_id is None:
+            raise IntegrationError("STATE_NOT_FOUND", "Order not found")
+        rows = list(self.state.medusa_order_history.get(order_id, []))
+        return {"items": rows[:limit], "next_cursor": None}
+
+    async def transition_order_status(
+        self,
+        instance_ref: ExternalRef,
+        order_id: str,
+        payload: dict[str, Any],
+        *,
+        internal_token: str | None = None,
+    ) -> dict[str, Any]:
+        catalogs = self._tenant_catalogs(instance_ref)
+        active = next((item for item in catalogs if item["active"]), None)
+        if active is None:
+            raise IntegrationError("STATE_NOT_FOUND", "No active order state catalog")
+        order = next(
+            (
+                item
+                for orders in self.state.medusa_orders.values()
+                for item in orders
+                if item.get("id") == order_id
+            ),
+            None,
+        )
+        if order is None:
+            raise IntegrationError("STATE_NOT_FOUND", "Order not found")
+        actor = payload.get("actor") or {}
+        if actor.get("type") == "user":
+            allowed = any(
+                item.get("role") in {"admin", "write"}
+                for users in self.state.medusa_users.values()
+                for item in users
+                if item.get("external_id") == actor.get("id")
+                or item.get("email") == actor.get("id")
+            )
+            if not allowed:
+                raise IntegrationError("FORBIDDEN", "The actor cannot transition order states")
+        target = str(payload.get("to_status", ""))
+        current = str(order.get("status") or "CREATED")
+        idempotency = payload.get("idempotency_key")
+        history = self.state.medusa_order_history.setdefault(order_id, [])
+        existing = next(
+            (
+                item
+                for item in history
+                if idempotency and item.get("idempotency_key") == idempotency
+            ),
+            None,
+        )
+        if existing is not None:
+            return {
+                "order_id": order_id,
+                "from_status": existing["from_status"] or "",
+                "to_status": existing["to_status"],
+                "history_id": existing["id"],
+                "catalog_version": existing["catalog_version"],
+                "changed_by": existing["changed_by"],
+                "changed_by_type": existing["changed_by_type"],
+                "occurred_at": existing["occurred_at"],
+                "idempotent": True,
+            }
+        if target != current:
+            allowed = any(
+                item["from"] == current and item["to"] == target
+                for item in active["transitions"]
+            )
+            if not allowed:
+                raise IntegrationError(
+                    "INVALID_STATE_TRANSITION",
+                    f"Transition {current} -> {target} is not allowed",
+                )
+        entry = {
+            "id": f"history-{uuid.uuid4().hex[:12]}",
+            "order_id": order_id,
+            "from_status": current,
+            "to_status": target,
+            "changed_by": str(actor.get("id", "system")),
+            "changed_by_type": "user" if actor.get("type") == "user" else "system",
+            "channel": str(payload.get("channel", "panel")),
+            "event_id": None,
+            "idempotency_key": idempotency,
+            "catalog_version": int(order.get("state_catalog_version") or 1),
+            "reason": payload.get("reason"),
+            "metadata": None,
+            "occurred_at": datetime.now(UTC).isoformat(),
+        }
+        if target != current:
+            history.append(entry)
+            order["status"] = target
+        return {
+            "order_id": order_id,
+            "from_status": current,
+            "to_status": target,
+            "history_id": entry["id"],
+            "catalog_version": entry["catalog_version"],
+            "changed_by": entry["changed_by"],
+            "changed_by_type": entry["changed_by_type"],
+            "occurred_at": entry["occurred_at"],
+            "idempotent": target == current,
+        }
 
     async def health(self, instance_ref: ExternalRef) -> HealthResult:
         healthy = instance_ref.external_id in self.state.containers

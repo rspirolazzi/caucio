@@ -9,6 +9,7 @@ from typing import Any
 import pytest
 
 ROOT = Path(__file__).resolve().parents[3]
+TS_LOADER = Path(__file__).with_name("ts_loader.mjs")
 
 
 def _node() -> str:
@@ -19,10 +20,15 @@ def _node() -> str:
 
 
 def run_node_json(script: str, *, extra_args: list[str] | None = None) -> Any:
+    args = [_node(), *(extra_args or [])]
+    if "--import" not in args and TS_LOADER.exists():
+        args.extend(["--import", TS_LOADER.as_uri()])
+    args.extend(["-e", script])
     result = subprocess.run(
-        [_node(), *(extra_args or []), "-e", script],
+        args,
         capture_output=True,
         text=True,
+        encoding="utf-8",
         timeout=60,
         check=False,
     )
@@ -39,7 +45,22 @@ def run_workflow_node(
     replacements: dict[str, str] | None = None,
 ) -> Any:
     text = template.read_text(encoding="utf-8")
-    for key, value in (replacements or {}).items():
+    resolved = {
+        "status_map": json.dumps(
+            {
+                "created": "CREATED",
+                "in_preparation": "IN_PREPARATION",
+                "ready": "READY",
+                "in_transit": "IN_TRANSIT",
+                "delivered": "DELIVERED",
+                "cancelled": "CANCELLED",
+                "failed": "FAILED",
+            }
+        ),
+        "mapping_version": "test-v1",
+        **(replacements or {}),
+    }
+    for key, value in resolved.items():
         text = text.replace(f"__{key.upper()}__", json.dumps(value)[1:-1])
     workflow = json.loads(text)
     node = next(item for item in workflow["nodes"] if item["name"] == node_name)

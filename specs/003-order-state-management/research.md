@@ -68,12 +68,14 @@ canónicos. Las operaciones permitidas sobre una versión base son:
 
 - **Adicional**: insertar un estado custom después de un estado existente (`after`). El estado
   custom es no terminal.
-- **Reemplazo**: sustituir un estado canónico intermedio del flujo por un estado custom. El
-  reemplazo es por tenant. El estado canónico reemplazado no forma parte del flujo activo de la
-  nueva versión.
+- **Reemplazo**: sustituir un estado canónico intermedio o `DELIVERED` del flujo por un estado
+  custom. El reemplazo es por tenant. El estado canónico reemplazado no forma parte del flujo
+  activo de la nueva versión. Un custom que reemplaza `DELIVERED` es un cierre exitoso terminal; el
+  resto de los custom es no terminal.
 - `CREATED` no puede reemplazarse: es el estado inicial contractual de todo pedido nuevo.
-- `CANCELLED` y `FAILED` no pueden reemplazarse: son cierres canónicos. Un tenant que necesite otros
-  cierres requiere una extensión futura del modelo, fuera de esta especificación.
+- `CANCELLED` y `FAILED` no pueden reemplazarse: son los cierres de fallo canónicos. Un tenant que
+  necesite otros cierres de fallo requiere una extensión futura del modelo, fuera de esta
+  especificación.
 - No se permiten reemplazos encadenados (un custom que reemplace a otro custom) en esta entrega.
 - Las claves son únicas dentro de la versión y no pueden colisionar con claves canónicas o custom no
   reemplazadas.
@@ -85,7 +87,8 @@ El grafo de transiciones de una versión se deriva determinísticamente del orde
 - Los estados terminales no tienen aristas salientes.
 - La inserción de un custom reemplaza la arista `predecesor → sucesor` por
   `predecesor → custom` y `custom → sucesor`.
-- El reemplazo de un canónico intermedio sustituye al código original en la misma posición y
+- El reemplazo de un canónico intermedio o `DELIVERED` sustituye al código original en la misma
+  posición y
   reconstruye las aristas adyacentes.
 
 **Razón**: el flujo ordenado y las reglas de cierre son suficientes para los casos de SPEC-003 y
@@ -260,7 +263,8 @@ un contenedor. Los objetivos de la spec se verifican con SC-001..SC-010.
 - **Primer evento no navegable**: un primer evento `READY` desde `CREATED` se rechaza por transición
   inválida. Mitigación: documentar y testear; el operador puede ajustar el flujo o el canal debe
   enviar un estado inicial alcanzable.
-- **Reemplazos que rompen invariantes**: se prohíben `CREATED` y los cierres como reemplazo; la API
+- **Reemplazos que rompen invariantes**: se prohíben `CREATED`, `CANCELLED` y `FAILED` como
+  reemplazo; la API
   devuelve `STATE_REPLACEMENT_NOT_ALLOWED`.
 - **Backfill incompleto**: la migración verifica que cada pedido tenga versión 1; los pedidos sin
   historial generan una entrada inicial, no transiciones inventadas.

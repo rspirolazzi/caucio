@@ -72,14 +72,15 @@ labels.
 | `label_key` | varchar(128) nullable | obligatorio para `kind = canonical` |
 | `label` | varchar(128) nullable | obligatorio para `kind = custom`; texto en español |
 | `kind` | varchar(16) | `canonical` o `custom` |
-| `is_terminal` | boolean | los custom de flujo son `false`; los cierres canónicos `true` |
+| `is_terminal` | boolean | los custom son `false`, salvo el reemplazo de `DELIVERED`, que es un cierre terminal; los cierres canónicos `true` |
 | `sort_order` | integer | posición en el flujo activo |
-| `replaces_code` | varchar(64) nullable | solo para custom de reemplazo; referencia un canónico intermedio |
+| `replaces_code` | varchar(64) nullable | solo para custom de reemplazo; referencia un canónico intermedio o `DELIVERED` |
 
 - PK: `(catalog_version, code)`.
 - Un custom de reemplazo ocupa la posición del canónico reemplazado. El canónico reemplazado no se
   incluye como definición activa de esa versión; las versiones anteriores sí lo conservan.
-- No se permiten cadenas de reemplazo (`replaces_code` debe ser un canónico intermedio).
+- No se permiten cadenas de reemplazo (`replaces_code` debe ser un canónico intermedio o
+  `DELIVERED`).
 - `label_key` de canónicos se resuelve con `apps/medusa-tenant/src/i18n/es-AR.json`; los labels
   custom son texto explícito.
 - No se puede definir un custom con `code` igual a `CREATED`, `CANCELLED` ni `FAILED`.
@@ -230,7 +231,8 @@ CREATED -> IN_PREPARATION -> LISTO -> IN_TRANSIT -> DELIVERED
 
 - Las aristas a `CANCELLED` y `FAILED` se generan desde todos los estados no terminales de la
   versión.
-- Los cierres canónicos no se reemplazan.
+- Los cierres de fallo `CANCELLED`/`FAILED` no se reemplazan. `DELIVERED` puede reemplazarse por un
+  custom terminal.
 - `CREATED` no se reemplaza y sigue siendo el estado inicial.
 
 ## Reglas de validación e idempotencia
@@ -272,7 +274,8 @@ CREATED -> IN_PREPARATION -> LISTO -> IN_TRANSIT -> DELIVERED
 2. Una versión nueva referencia la versión anterior como base lógica; no modifica sus filas.
 3. Las claves de estado son únicas en la versión.
 4. `CREATED`, `CANCELLED` y `FAILED` no se reemplazan.
-5. Los estados custom son no terminales.
+5. Los estados custom son no terminales, salvo el reemplazo de `DELIVERED`, que es un cierre
+   exitoso terminal.
 6. Errores: `INVALID_STATE_CATALOG`, `STATE_REPLACEMENT_NOT_ALLOWED`, `STATE_KEY_CONFLICT`,
    `STATE_CATALOG_VERSION_CONFLICT` (409).
 

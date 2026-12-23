@@ -176,3 +176,29 @@ ejecute la actualización en el worker; el socket de Docker sigue estando solo e
 - El contenedor de la API no monta el socket de Docker.
 - Los `.env` y `.venv` están ignorados; los contenedores no copian el `.venv`.
 - La entrega de contraseñas temporales a usuarios iniciales corresponde al Panel Admin (SPEC-005).
+
+## Gestión de estados del pedido (SPEC-003)
+
+`POST /admin/tenants` acepta `order_states` opcional con estados custom para aplicar durante el
+provisioning. El intento conserva el request en `request_snapshot` y el worker ejecuta el paso
+`order_state_catalog` después de `medusa_bootstrap`. El catálogo y el historial viven en el Medusa
+del tenant; la base de plataforma no los duplica.
+
+La API administrativa expone:
+
+```http
+GET  /admin/tenants/{tenant_id}/order-states?version=
+GET  /admin/tenants/{tenant_id}/order-states/versions
+POST /admin/tenants/{tenant_id}/order-states
+```
+
+El `POST` crea una versión inmutable con `base_version`, estados adicionales o de reemplazo y
+`Idempotency-Key`. Los errores de dominio usan `STATE_CATALOG_VERSION_CONFLICT`,
+`STATE_KEY_CONFLICT`, `STATE_REPLACEMENT_NOT_ALLOWED`, `INVALID_STATE_CATALOG` y `STATE_NOT_FOUND`.
+El detalle está en [`specs/003-order-state-management`](../../specs/003-order-state-management/spec.md)
+y el runbook en [`docs/runbooks/order-states.md`](../../docs/runbooks/order-states.md).
+
+El mapeo de estados nativos sigue en n8n. `ChannelSourceProfile.status_map` y `profile_version` se
+inyectan en la plantilla como `__STATUS_MAP__`/`__MAPPING_VERSION__`; el pedido guarda
+`mapping_version`. Un `raw_status` desconocido conserva el último estado válido y no agrega una
+transición.

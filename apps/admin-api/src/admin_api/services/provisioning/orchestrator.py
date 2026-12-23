@@ -667,6 +667,43 @@ async def _step_medusa_bootstrap(
     await stack.medusa.run_bootstrap(instance)
 
 
+async def _step_order_state_catalog(
+    session: AsyncSession,
+    *,
+    tenant: Tenant,
+    attempt: ProvisioningAttempt,
+    stack: Any,
+) -> None:
+    raw_states = attempt.request_snapshot.get("order_states", [])
+    if not raw_states:
+        return
+    instance = _ref(
+        await get_resource(
+            session,
+            attempt_id=attempt.id,
+            resource_type=ResourceType.MEDUSA_INSTANCE,
+            resource_key="instance",
+        ),
+        "medusa_instance",
+    )
+    _token_row, token = await _secret_value(
+        session,
+        attempt_id=attempt.id,
+        secret_name="medusa_internal_token",
+        stack=stack,
+    )
+    await stack.medusa.create_order_state_catalog(
+        instance,
+        {
+            "client_request_id": f"provisioning-{attempt.id}",
+            "base_version": 1,
+            "states": raw_states,
+            "notes": "Initial custom order states from tenant provisioning",
+        },
+        internal_token=token,
+    )
+
+
 async def _step_initial_users(
     session: AsyncSession,
     *,
@@ -842,6 +879,10 @@ async def _dispatch_step(
         )
     elif step_key == "medusa_bootstrap":
         await _step_medusa_bootstrap(
+            session, tenant=tenant, attempt=attempt, stack=stack
+        )
+    elif step_key == "order_state_catalog":
+        await _step_order_state_catalog(
             session, tenant=tenant, attempt=attempt, stack=stack
         )
     elif step_key == "initial_users":

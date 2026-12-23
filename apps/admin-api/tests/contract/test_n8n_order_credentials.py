@@ -99,4 +99,7 @@ async def test_n8n_workflow_uses_credential_and_parameterized_medusa_url() -> No
     assert nodes["Upsert Medusa"]["credentials"]["httpHeaderAuth"]["id"] == "credential-1"
     assert "tenant-internal-token" not in json.dumps(body)
     assert "endpoint-secret" in json.dumps(body)
-    assert nodes["Normalize order"]["parameters"]["jsCode"]
+    normalize_code = nodes["Normalize order"]["parameters"]["jsCode"]
+    assert '"in_preparation": "IN_PREPARATION"' in normalize_code
+    assert 'mapping_version: "test-v1"' in normalize_code
+    assert workflow.metadata["mapping_version"] == "test-v1"

@@ -55,6 +55,7 @@ def test_normalization_maps_common_order_and_unknown_status() -> None:
     assert order["status"] == "DELIVERED"
     assert order["raw_status"] == "delivered"
     assert order["mapping_missing"] is False
+    assert order["mapping_version"] == "test-v1"
     assert order["total"] == 25.5
     assert order["currency"] == "ars"
 

@@ -348,3 +348,23 @@ retiran al deshabilitar/suspender el canal o tenant. Los logs estructurados incl
 `tenant_id`, `channel`, `event_id`, `attempt` y `correlation_id`, y redactan tokens, HMAC, payloads
 completos con PII y secretos. Los errores de API usan `application/problem+json` con códigos en
 inglés.
+## 15. Gestión de estados del pedido (SPEC-003)
+
+El catálogo de estados vive en el Medusa de cada tenant y está versionado. La versión 1 contiene los
+siete estados canónicos y se crea en `Migration20260101000002.ts`; las versiones custom se crean en
+el provisioning o desde la API administrativa. Cada pedido queda fijado a la versión vigente al
+crearse y conserva estado e historial aunque el catálogo cambie.
+
+Las transiciones se validan contra las aristas de la versión del pedido, con bloqueo de fila y
+`422 INVALID_STATE_TRANSITION` para una arista inexistente. El historial
+(`order_status_history`) es append-only y registra actor, tipo, canal, versión, evento o clave de
+idempotencia y timestamp. La ingesta crea el pedido en `CREATED`, valida la primera transición antes
+de crear y no aplica transiciones cuando falta el mapeo. n8n conserva la tabla de mapeo versionada y
+emite `mapping_version`; Medusa solo la persiste. Los roles `admin`/`write` pueden transitar y
+`read` solo consulta.
+
+El contrato administrativo está en
+[`specs/003-order-state-management/contracts/admin-order-states.openapi.yaml`](../specs/003-order-state-management/contracts/admin-order-states.openapi.yaml)
+y la API interna en
+[`specs/003-order-state-management/contracts/medusa-order-states.openapi.yaml`](../specs/003-order-state-management/contracts/medusa-order-states.openapi.yaml).
+El runbook operativo es [`docs/runbooks/order-states.md`](runbooks/order-states.md).

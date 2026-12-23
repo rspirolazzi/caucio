@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from fastapi import FastAPI, Response
 
+from admin_api.api.v1.admin_order_states import router as admin_order_states_router
 from admin_api.api.v1.admin_tenants import router as admin_tenants_router
 from admin_api.api.v1.admin_webhooks import router as admin_webhooks_router
 from admin_api.core.config import get_settings
@@ -26,6 +27,7 @@ app.add_middleware(CorrelationIdMiddleware)
 register_exception_handlers(app)
 app.include_router(admin_tenants_router)
 app.include_router(admin_webhooks_router)
+app.include_router(admin_order_states_router)
 
 
 @app.get("/health", include_in_schema=False)
