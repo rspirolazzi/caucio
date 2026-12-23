@@ -615,6 +615,7 @@ async def _step_medusa_instance(
             "DATABASE_PORT": str(settings.tenant_db_pgbouncer_port),
             "DATABASE_NAME": db_resource.external_id or "",
             "DATABASE_USER": role_resource.external_id or "",
+            "DATABASE_SSL": "false",
             "REDIS_URL": redis_url,
             "MEDUSA_BACKEND_URL": f"http://{container_name}:9000",
         },

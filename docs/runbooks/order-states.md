@@ -132,7 +132,12 @@ sistema de ingesta se registra con `changed_by_type=system`.
   el archivo de ejemplo y un `.env` local temporal.
 - Smoke real T061: **no ejecutado**. El stack local está en `INTEGRATIONS_MODE=fake` y no tiene
   contenedores reales de Keygate, Convoy, n8n ni Traefik; faltan además las credenciales de
-  bootstrap (por ejemplo `CONVOY_PERSONAL_API_KEY`/`CONVOY_ORGANISATION_ID`). Un intento de arrancar
-  el `medusa-tenant:local` real contra una base temporal falló durante las migraciones de módulos
-  con un timeout de conexión a PostgreSQL; requiere diagnóstico del stack real antes de completar
-  la prueba. El smoke de la API interna de estados no se considera evidencia del pipeline completo.
+  bootstrap (por ejemplo `CONVOY_PERSONAL_API_KEY`/`CONVOY_ORGANISATION_ID`).
+- Runtime Medusa real: el intento contra una base temporal permitió detectar y corregir el TLS
+  interno por defecto del OMS (`DATABASE_SSL=false` y `databaseDriverOptions` en `medusa-config.ts`;
+  el provisioner lo inyecta en el contenedor). El runtime supera el chequeo inicial de conexión y
+  avanza con las migraciones de módulos, pero éstas todavía fallan con
+  `MikroORM failed to connect to the database`; requiere diagnóstico del stack real. El smoke de la
+  API interna de estados no se considera evidencia del pipeline completo.
+  Ver el detalle en [`docs/TECHNICAL_DOCUMENT.md`](../TECHNICAL_DOCUMENT.md) y en el historial de
+  validación del PR.
