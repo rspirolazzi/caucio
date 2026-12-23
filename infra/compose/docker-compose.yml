@@ -143,7 +143,21 @@ services:
   convoy-migrate:
     profiles: ["integrations"]
     image: getconvoy/convoy:latest
-    command: ["migrate", "up"]
+    command:
+      - migrate
+      - up
+      - --db-host
+      - postgres-convoy
+      - --db-port
+      - "5432"
+      - --db-username
+      - ${POSTGRES_CONVOY_USER:-convoy}
+      - --db-password
+      - ${POSTGRES_CONVOY_PASSWORD}
+      - --db-database
+      - convoy
+      - --db-scheme
+      - postgres
     environment:
       CONVOY_DATABASE_DSN: postgres://${POSTGRES_CONVOY_USER:-convoy}:${POSTGRES_CONVOY_PASSWORD}@postgres-convoy:5432/convoy
       CONVOY_REDIS_HOST: redis
@@ -161,7 +175,26 @@ services:
   convoy:
     profiles: ["integrations"]
     image: getconvoy/convoy:latest
-    command: ["server"]
+    command:
+      - server
+      - --db-host
+      - postgres-convoy
+      - --db-port
+      - "5432"
+      - --db-username
+      - ${POSTGRES_CONVOY_USER:-convoy}
+      - --db-password
+      - ${POSTGRES_CONVOY_PASSWORD}
+      - --db-database
+      - convoy
+      - --db-scheme
+      - postgres
+      - --redis-host
+      - redis
+      - --redis-port
+      - "6379"
+      - --redis-database
+      - "1"
     environment:
       CONVOY_DATABASE_DSN: postgres://${POSTGRES_CONVOY_USER:-convoy}:${POSTGRES_CONVOY_PASSWORD}@postgres-convoy:5432/convoy
       CONVOY_REDIS_HOST: redis
