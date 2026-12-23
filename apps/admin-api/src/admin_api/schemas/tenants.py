@@ -1,0 +1,146 @@
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
+
+from admin_api.domain.channels import Channel, CredentialStatus
+from admin_api.domain.ingestion import SourceConfigStatus
+from admin_api.domain.provisioning import PanelUserRole
+from admin_api.domain.tenant import TenantStatus
+
+
+class InitialUser(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    email: EmailStr
+    role: PanelUserRole
+
+
+class TenantCreateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    name: str = Field(min_length=1, max_length=255)
+    country_code: Literal["AR", "CL", "PE", "BO"]
+    plan_code: str = Field(min_length=1, max_length=64)
+    channels: list[Channel] = Field(min_length=1)
+    initial_users: list[InitialUser] = Field(default_factory=list, max_length=3)
+
+    @field_validator("channels")
+    @classmethod
+    def channels_must_be_unique(cls, value: list[Channel]) -> list[Channel]:
+        if len(set(value)) != len(value):
+            raise ValueError("channels must be unique")
+        return value
+
+    @field_validator("initial_users")
+    @classmethod
+    def initial_users_must_be_unique(cls, value: list[InitialUser]) -> list[InitialUser]:
+        emails = [str(user.email).lower() for user in value]
+        if len(set(emails)) != len(emails):
+            raise ValueError("initial_users emails must be unique")
+        return value
+
+
+class ChannelState(BaseModel):
+    channel: Channel
+    credential_status: CredentialStatus
+    webhook_url: str | None = None
+    ingestion_status: SourceConfigStatus | None = None
+
+
+class PanelUserSummary(BaseModel):
+    email: str
+    role: PanelUserRole
+    status: Literal["pending", "active", "removed"]
+
+
+class ComponentReferences(BaseModel):
+    keygate_customer_id: str | None = None
+    keygate_license_id: str | None = None
+    convoy_project_id: str | None = None
+    n8n_project_id: str | None = None
+    medusa_instance_id: str | None = None
+    medusa_database_name: str | None = None
+    redis_db_index: int | None = None
+
+
+class HealthCheck(BaseModel):
+    component: str
+    status: str
+    checked_at: datetime
+    latency_ms: int | None = None
+    error_code: str | None = None
+
+
+class ProvisioningStep(BaseModel):
+    step_key: str
+    step_order: int
+    status: str
+    started_at: datetime | None = None
+    finished_at: datetime | None = None
+    error_code: str | None = None
+    error_message: str | None = None
+    attempts: int = 0
+
+
+class ProvisioningResource(BaseModel):
+    resource_type: str
+    resource_key: str
+    external_id: str | None = None
+    status: str
+    metadata: dict = Field(default_factory=dict)
+
+
+class CleanupInfo(BaseModel):
+    status: str
+    retryable: bool
+    started_at: datetime | None = None
+    finished_at: datetime | None = None
+
+
+class ProvisioningAttemptSummary(BaseModel):
+    attempt_id: str
+    tenant_id: str
+    status: str
+    cleanup_status: str
+    current_step: str | None = None
+    failed_step: str | None = None
+    error_code: str | None = None
+    error_message: str | None = None
+    created_at: datetime
+    started_at: datetime | None = None
+    finished_at: datetime | None = None
+    cleanup_started_at: datetime | None = None
+    cleanup_finished_at: datetime | None = None
+
+
+class ProvisioningAttemptDetail(ProvisioningAttemptSummary):
+    cleanup: CleanupInfo
+    steps: list[ProvisioningStep] = Field(default_factory=list)
+    resources: list[ProvisioningResource] = Field(default_factory=list)
+    health_checks: list[HealthCheck] = Field(default_factory=list)
+
+
+class ProvisioningAttemptList(BaseModel):
+    items: list[ProvisioningAttemptSummary]
+
+
+class TenantSummary(BaseModel):
+    tenant_id: str
+    name: str
+    slug: str
+    country_code: str
+    plan_code: str
+    status: TenantStatus
+    channels: list[ChannelState]
+    created_at: datetime
+    updated_at: datetime
+    current_attempt: ProvisioningAttemptSummary | None
+
+
+class TenantDetail(TenantSummary):
+    component_references: ComponentReferences
+    panel_users: list[PanelUserSummary]
+    health: list[HealthCheck]

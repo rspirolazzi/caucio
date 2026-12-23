@@ -1,0 +1,9 @@
+{
+  "order.status.created": "Creado",
+  "order.status.in_preparation": "En preparación",
+  "order.status.ready": "Listo / Preparado",
+  "order.status.in_transit": "En viaje / Enviado",
+  "order.status.delivered": "Entregado",
+  "order.status.cancelled": "Cancelado",
+  "order.status.failed": "Fallido"
+}

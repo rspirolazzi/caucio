@@ -1,0 +1,602 @@
+openapi: 3.0.3
+info:
+  title: Admin Tenant Provisioning API
+  version: 1.0.0
+  description: |
+    API administrativa del control plane para el alta y el provisioning de tenants.
+    Las rutas, campos, estados y códigos de error están en inglés. El operador debe
+    presentar un JWT con el permiso `platform_admin`. Las operaciones que crean un
+    intento requieren el header `Idempotency-Key`.
+    La actualización y la baja definitiva de tenants no forman parte de este contrato.
+servers:
+  - url: /
+    description: Mismo origen que el control plane
+tags:
+  - name: Tenants
+    description: Alta, consulta y estado de tenants.
+  - name: Provisioning
+    description: Intentos de provisioning, pasos y limpieza.
+paths:
+  /admin/tenants:
+    post:
+      tags: [Tenants]
+      operationId: createTenant
+      summary: Iniciar el alta de un tenant
+      description: |
+        Crea el tenant en estado `provisioning`, crea el primer intento y encola el
+        provisioning. La respuesta no espera a que termine el pipeline. La operación
+        es idempotente por `Idempotency-Key`: el mismo header y el mismo payload
+        devuelven el recurso original; el mismo header con otro payload devuelve
+        `409 IDEMPOTENCY_KEY_REUSED`.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TenantCreateRequest'
+      responses:
+        '201':
+          description: Tenant creado y provisioning encolado.
+          headers:
+            Location:
+              description: URL del tenant creado.
+              schema: { type: string }
+            Idempotent-Replayed:
+              description: Indica si la respuesta es el replay de un request anterior.
+              schema: { type: boolean }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TenantSummary'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          description: Conflicto de slug o de idempotencia.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  /admin/tenants/{tenant_id}:
+    get:
+      tags: [Tenants]
+      operationId: getTenant
+      summary: Consultar un tenant y el estado de su provisioning
+      parameters:
+        - $ref: '#/components/parameters/TenantId'
+      responses:
+        '200':
+          description: Detalle del tenant.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TenantDetail'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /admin/tenants/{tenant_id}/provisioning-attempts:
+    get:
+      tags: [Provisioning]
+      operationId: listProvisioningAttempts
+      summary: Listar los intentos de provisioning del tenant
+      parameters:
+        - $ref: '#/components/parameters/TenantId'
+      responses:
+        '200':
+          description: Intentos en orden descendente por fecha de creación.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProvisioningAttemptList'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    post:
+      tags: [Provisioning]
+      operationId: retryProvisioning
+      summary: Crear un intento nuevo para un tenant con provisioning fallido
+      description: |
+        Solo se admite cuando el tenant está en `provisioning_failed` y la limpieza del
+        intento anterior terminó. El nuevo intento copia la solicitud original. Requiere
+        una nueva `Idempotency-Key`.
+      parameters:
+        - $ref: '#/components/parameters/TenantId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '201':
+          description: Nuevo intento creado y encolado.
+          headers:
+            Location:
+              description: URL del intento creado.
+              schema: { type: string }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProvisioningAttemptSummary'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: El tenant no está fallido o existe un intento/limpieza en curso.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  /admin/tenants/{tenant_id}/provisioning-attempts/{attempt_id}:
+    get:
+      tags: [Provisioning]
+      operationId: getProvisioningAttempt
+      summary: Consultar el detalle de un intento
+      parameters:
+        - $ref: '#/components/parameters/TenantId'
+        - $ref: '#/components/parameters/AttemptId'
+      responses:
+        '200':
+          description: Detalle del intento con pasos, recursos, salud y limpieza.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProvisioningAttemptDetail'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /admin/tenants/{tenant_id}/provisioning-attempts/{attempt_id}/cleanup-retries:
+    post:
+      tags: [Provisioning]
+      operationId: retryProvisioningCleanup
+      summary: Reintentar la limpieza de un intento fallido
+      description: |
+        Reintenta la liberación de los recursos de un intento con `cleanup_status=failed`.
+        No crea un intento nuevo ni recursos nuevos. La operación es idempotente por
+        estado del intento; no requiere `Idempotency-Key`.
+      parameters:
+        - $ref: '#/components/parameters/TenantId'
+        - $ref: '#/components/parameters/AttemptId'
+      responses:
+        '202':
+          description: Reintento de limpieza aceptado.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProvisioningAttemptDetail'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: La limpieza no existe, no falló o ya está en curso.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: JWT de operador con permiso `platform_admin`.
+  parameters:
+    TenantId:
+      name: tenant_id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+      description: Identificador del tenant.
+    AttemptId:
+      name: attempt_id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+      description: Identificador del intento de provisioning.
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      schema: { type: string, format: uuid }
+      description: >-
+        Clave generada por el cliente para que reintentos de red de la misma solicitud
+        no creen un tenant ni un intento adicionales.
+  responses:
+    Unauthorized:
+      description: Token ausente o inválido.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Forbidden:
+      description: El operador no tiene el permiso requerido.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    NotFound:
+      description: El tenant o el intento no existe.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    ValidationError:
+      description: La solicitud no cumple las reglas de validación.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    ServiceUnavailable:
+      description: No se pudo encolar el trabajo o un servicio dependiente no está disponible.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+  schemas:
+    TenantStatus:
+      type: string
+      enum: [provisioning, active, provisioning_failed, suspended]
+    AttemptStatus:
+      type: string
+      enum: [queued, running, succeeded, failed]
+    CleanupStatus:
+      type: string
+      enum: [not_required, pending, running, succeeded, failed]
+    StepStatus:
+      type: string
+      enum: [pending, running, succeeded, failed, skipped, rolled_back, rollback_failed]
+    ResourceStatus:
+      type: string
+      enum: [creating, ready, deleting, deleted, delete_failed]
+    Channel:
+      type: string
+      enum: [pedidosya, rappi, mercado_libre, glovo, uber_eats, cabify]
+    CredentialStatus:
+      type: string
+      enum: [pending_credentials, configured]
+    Role:
+      type: string
+      enum: [admin, write, read]
+    InitialUser:
+      type: object
+      additionalProperties: false
+      required: [email, role]
+      properties:
+        email:
+          type: string
+          format: email
+        role:
+          $ref: '#/components/schemas/Role'
+    TenantCreateRequest:
+      type: object
+      additionalProperties: false
+      required: [name, country_code, plan_code, channels]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 255
+        country_code:
+          type: string
+          enum: [AR, CL, PE, BO]
+        plan_code:
+          type: string
+          minLength: 1
+          maxLength: 64
+        channels:
+          type: array
+          minItems: 1
+          uniqueItems: true
+          items:
+            $ref: '#/components/schemas/Channel'
+        initial_users:
+          type: array
+          maxItems: 3
+          uniqueItems: true
+          items:
+            $ref: '#/components/schemas/InitialUser'
+    ChannelState:
+      type: object
+      required: [channel, credential_status]
+      properties:
+        channel:
+          $ref: '#/components/schemas/Channel'
+        credential_status:
+          $ref: '#/components/schemas/CredentialStatus'
+    PanelUserSummary:
+      type: object
+      required: [email, role, status]
+      properties:
+        email:
+          type: string
+          format: email
+        role:
+          $ref: '#/components/schemas/Role'
+        status:
+          type: string
+          enum: [pending, active, removed]
+    ComponentReferences:
+      type: object
+      properties:
+        keygate_customer_id:
+          type: string
+          nullable: true
+        keygate_license_id:
+          type: string
+          nullable: true
+        convoy_project_id:
+          type: string
+          nullable: true
+        n8n_project_id:
+          type: string
+          nullable: true
+        medusa_instance_id:
+          type: string
+          nullable: true
+        medusa_database_name:
+          type: string
+          nullable: true
+        redis_db_index:
+          type: integer
+          nullable: true
+    HealthCheck:
+      type: object
+      required: [component, status, checked_at]
+      properties:
+        component:
+          type: string
+          enum: [keygate, convoy, n8n, medusa]
+        status:
+          type: string
+          enum: [healthy, unhealthy]
+        checked_at:
+          type: string
+          format: date-time
+        latency_ms:
+          type: integer
+          nullable: true
+        error_code:
+          type: string
+          nullable: true
+    ProvisioningAttemptSummary:
+      type: object
+      required: [attempt_id, tenant_id, status, cleanup_status, created_at]
+      properties:
+        attempt_id:
+          type: string
+          format: uuid
+        tenant_id:
+          type: string
+          format: uuid
+        status:
+          $ref: '#/components/schemas/AttemptStatus'
+        cleanup_status:
+          $ref: '#/components/schemas/CleanupStatus'
+        current_step:
+          type: string
+          nullable: true
+        failed_step:
+          type: string
+          nullable: true
+        error_code:
+          type: string
+          nullable: true
+        error_message:
+          type: string
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+        started_at:
+          type: string
+          format: date-time
+          nullable: true
+        finished_at:
+          type: string
+          format: date-time
+          nullable: true
+        cleanup_started_at:
+          type: string
+          format: date-time
+          nullable: true
+        cleanup_finished_at:
+          type: string
+          format: date-time
+          nullable: true
+    CleanupInfo:
+      type: object
+      required: [status, retryable]
+      properties:
+        status:
+          $ref: '#/components/schemas/CleanupStatus'
+        retryable:
+          type: boolean
+          description: Verdadero si la limpieza falló y puede reintentarse.
+        started_at:
+          type: string
+          format: date-time
+          nullable: true
+        finished_at:
+          type: string
+          format: date-time
+          nullable: true
+    ProvisioningStep:
+      type: object
+      required: [step_key, step_order, status]
+      properties:
+        step_key:
+          type: string
+        step_order:
+          type: integer
+        status:
+          $ref: '#/components/schemas/StepStatus'
+        started_at:
+          type: string
+          format: date-time
+          nullable: true
+        finished_at:
+          type: string
+          format: date-time
+          nullable: true
+        error_code:
+          type: string
+          nullable: true
+        error_message:
+          type: string
+          nullable: true
+        attempts:
+          type: integer
+          minimum: 0
+    ProvisioningResource:
+      type: object
+      required: [resource_type, resource_key, status]
+      properties:
+        resource_type:
+          type: string
+        resource_key:
+          type: string
+        external_id:
+          type: string
+          nullable: true
+        status:
+          $ref: '#/components/schemas/ResourceStatus'
+        metadata:
+          type: object
+          additionalProperties: true
+    ProvisioningAttemptDetail:
+      allOf:
+        - $ref: '#/components/schemas/ProvisioningAttemptSummary'
+        - type: object
+          required: [cleanup, steps, resources, health_checks]
+          properties:
+            cleanup:
+              $ref: '#/components/schemas/CleanupInfo'
+            steps:
+              type: array
+              items:
+                $ref: '#/components/schemas/ProvisioningStep'
+            resources:
+              type: array
+              items:
+                $ref: '#/components/schemas/ProvisioningResource'
+            health_checks:
+              type: array
+              items:
+                $ref: '#/components/schemas/HealthCheck'
+    ProvisioningAttemptList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/ProvisioningAttemptSummary'
+    TenantSummary:
+      type: object
+      required:
+        - tenant_id
+        - name
+        - slug
+        - country_code
+        - plan_code
+        - status
+        - channels
+        - created_at
+        - updated_at
+        - current_attempt
+      properties:
+        tenant_id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        slug:
+          type: string
+        country_code:
+          type: string
+        plan_code:
+          type: string
+        status:
+          $ref: '#/components/schemas/TenantStatus'
+        channels:
+          type: array
+          items:
+            $ref: '#/components/schemas/ChannelState'
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+        current_attempt:
+          allOf:
+            - $ref: '#/components/schemas/ProvisioningAttemptSummary'
+          nullable: true
+    TenantDetail:
+      allOf:
+        - $ref: '#/components/schemas/TenantSummary'
+        - type: object
+          required: [component_references, panel_users, health]
+          properties:
+            component_references:
+              $ref: '#/components/schemas/ComponentReferences'
+            panel_users:
+              type: array
+              items:
+                $ref: '#/components/schemas/PanelUserSummary'
+            health:
+              type: array
+              items:
+                $ref: '#/components/schemas/HealthCheck'
+    Problem:
+      type: object
+      required: [title, status]
+      properties:
+        type:
+          type: string
+          format: uri
+          default: about:blank
+        title:
+          type: string
+        status:
+          type: integer
+        detail:
+          type: string
+        code:
+          type: string
+          description: Código de error en inglés, por ejemplo TENANT_SLUG_CONFLICT.
+        errors:
+          type: array
+          items:
+            $ref: '#/components/schemas/FieldError'
+    FieldError:
+      type: object
+      required: [field, code, message]
+      properties:
+        field:
+          type: string
+        code:
+          type: string
+        message:
+          type: string
+security:
+  - bearerAuth: []
