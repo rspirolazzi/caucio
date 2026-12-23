@@ -217,6 +217,46 @@ services:
         condition: service_completed_successfully
     networks: [platform]
 
+  postgres-keygate:
+    profiles: ["integrations"]
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_KEYGATE_USER:-keygate}
+      POSTGRES_PASSWORD: ${POSTGRES_KEYGATE_PASSWORD:?POSTGRES_KEYGATE_PASSWORD is required}
+      POSTGRES_DB: keygate
+    volumes:
+      - postgres-keygate-data:/var/lib/postgresql/data
+    networks: [platform]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d keygate"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  keygate:
+    profiles: ["integrations"]
+    image: ghcr.io/tabloy/keygate:latest
+    environment:
+      PORT: "9000"
+      ENVIRONMENT: production
+      BASE_URL: ${KEYGATE_PUBLIC_URL:-http://localhost:9000}
+      DATABASE_URL: postgres://${POSTGRES_KEYGATE_USER:-keygate}:${POSTGRES_KEYGATE_PASSWORD}@postgres-keygate:5432/keygate?sslmode=disable
+      JWT_SECRET: ${KEYGATE_JWT_SECRET:?KEYGATE_JWT_SECRET is required}
+      LICENSE_SIGNING_KEY: ${KEYGATE_LICENSE_SIGNING_KEY:?KEYGATE_LICENSE_SIGNING_KEY is required}
+      ADMIN_EMAILS: ${KEYGATE_ADMIN_EMAILS:-}
+    ports:
+      - "9000:9000"
+    depends_on:
+      postgres-keygate:
+        condition: service_healthy
+    networks: [platform]
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:9000/health || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
   postgres-n8n:
     profiles: ["integrations"]
     image: postgres:16-alpine
@@ -280,6 +320,7 @@ volumes:
   admin-secrets:
   traefik-dynamic:
   postgres-convoy-data:
+  postgres-keygate-data:
   postgres-n8n-data:
   n8n-data:
 
