@@ -70,6 +70,13 @@ def _context(tenant: Tenant, attempt: ProvisioningAttempt, settings: Settings) -
             continue
     if not channels:
         channels = [row.channel for row in tenant.channels]
+    raw_users = attempt.request_snapshot.get("initial_users", [])
+    contact_email = ""
+    if isinstance(raw_users, list):
+        for raw_user in raw_users:
+            if isinstance(raw_user, dict) and raw_user.get("email"):
+                contact_email = str(raw_user["email"])
+                break
     return ProvisioningContext(
         tenant_id=tenant.id,
         attempt_id=attempt.id,
@@ -79,6 +86,7 @@ def _context(tenant: Tenant, attempt: ProvisioningAttempt, settings: Settings) -
         plan_code=tenant.plan_code,
         channels=tuple(channels),
         platform_domain=settings.platform_domain,
+        contact_email=contact_email,
     )
 
 

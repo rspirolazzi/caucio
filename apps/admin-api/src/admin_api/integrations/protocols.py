@@ -27,6 +27,7 @@ class ProvisioningContext:
     plan_code: str
     channels: tuple[Channel, ...]
     platform_domain: str
+    contact_email: str = ""
 
 
 @dataclass(frozen=True)

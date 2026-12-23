@@ -30,24 +30,61 @@ def context(*, channels: list[Channel] | None = None) -> ProvisioningContext:
 
 @respx.mock
 @pytest.mark.asyncio
-async def test_keygate_adapter_creates_customer_and_license() -> None:
+async def test_keygate_adapter_creates_license_for_tenant() -> None:
     ctx = context()
-    respx.get("http://keygate.test/customers").mock(
-        return_value=httpx.Response(200, json={"items": []})
+    respx.get("http://keygate.test/api/v1/admin/licenses").mock(
+        return_value=httpx.Response(
+            200, json={"success": True, "data": {"licenses": []}}
+        )
     )
-    respx.post("http://keygate.test/customers").mock(
-        return_value=httpx.Response(201, json={"id": "customer-1"})
+    respx.post("http://keygate.test/api/v1/admin/licenses").mock(
+        return_value=httpx.Response(
+            201,
+            json={
+                "success": True,
+                "data": {"id": "license-1", "license_key": "key-1"},
+            },
+        )
     )
-    respx.get("http://keygate.test/licenses").mock(
-        return_value=httpx.Response(200, json={"items": []})
+    adapter = KeygateAdapter(
+        base_url="http://keygate.test",
+        token="token",
+        product_id="product-1",
+        plan_id="plan-1",
     )
-    respx.post("http://keygate.test/licenses").mock(
-        return_value=httpx.Response(201, json={"id": "license-1", "license_key": "key-1"})
-    )
-    adapter = KeygateAdapter(base_url="http://keygate.test", token="token")
     customer = await adapter.ensure_customer(ctx)
     license_result = await adapter.ensure_license(customer, ctx)
-    assert customer.external_id == "customer-1"
+    assert customer.external_id == str(ctx.tenant_id)
+    assert license_result.ref.external_id == "license-1"
+    assert license_result.license_key == "key-1"
+
+
+@respx.mock
+@pytest.mark.asyncio
+async def test_keygate_adapter_reuses_existing_license_key() -> None:
+    ctx = context()
+    respx.get("http://keygate.test/api/v1/admin/licenses").mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "success": True,
+                "data": {"licenses": [{"id": "license-1", "status": "active"}]},
+            },
+        )
+    )
+    respx.get("http://keygate.test/api/v1/admin/licenses/license-1/key").mock(
+        return_value=httpx.Response(
+            200, json={"success": True, "data": {"license_key": "key-1"}}
+        )
+    )
+    adapter = KeygateAdapter(
+        base_url="http://keygate.test",
+        token="token",
+        product_id="product-1",
+        plan_id="plan-1",
+    )
+    customer = await adapter.ensure_customer(ctx)
+    license_result = await adapter.ensure_license(customer, ctx)
     assert license_result.ref.external_id == "license-1"
     assert license_result.license_key == "key-1"
 

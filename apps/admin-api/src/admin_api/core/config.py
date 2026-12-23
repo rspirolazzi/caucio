@@ -45,6 +45,8 @@ class Settings(BaseSettings):
 
     keygate_base_url: str = ""
     keygate_api_token: SecretStr | None = None
+    keygate_product_id: str = ""
+    keygate_plan_id: str = ""
     convoy_base_url: str = ""
     convoy_api_token: SecretStr | None = None
     convoy_personal_api_key: SecretStr | None = None

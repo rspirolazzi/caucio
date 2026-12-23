@@ -66,6 +66,8 @@ def build_integration_stack(settings: Settings) -> Any:
     keygate = KeygateAdapter(
         base_url=settings.keygate_base_url,
         token=_secret_token(settings.keygate_api_token),
+        product_id=settings.keygate_product_id,
+        plan_id=settings.keygate_plan_id,
     )
     convoy = ConvoyAdapter(
         base_url=settings.convoy_base_url,
