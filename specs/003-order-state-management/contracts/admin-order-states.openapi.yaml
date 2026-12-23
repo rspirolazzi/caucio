@@ -1,0 +1,333 @@
+openapi: 3.0.3
+info:
+  title: Admin Order States API
+  version: 0.1.0
+  description: |
+    Catálogo de estados del pedido por tenant para el Panel Admin (SPEC-005). Requiere un
+    operador con permiso platform_admin. La plataforma consulta y modifica el catálogo
+    versionado que vive en el Medusa del tenant; no duplica las definiciones.
+    El reemplazo de estados canónicos es por tenant, y los cambios de catálogo aplican
+    solo a pedidos nuevos.
+servers:
+  - url: /
+security:
+  - bearerAuth: []
+tags:
+  - name: OrderStates
+    description: Catálogo versionado de estados del pedido
+paths:
+  /admin/tenants/{tenant_id}/order-states:
+    get:
+      tags: [OrderStates]
+      operationId: getOrderStateCatalog
+      summary: Consultar el catálogo de estados de un tenant
+      parameters:
+        - $ref: '#/components/parameters/TenantId'
+        - name: version
+          in: query
+          required: false
+          description: Versión a consultar; si falta, se usa la versión activa.
+          schema:
+            type: integer
+            minimum: 1
+      responses:
+        '200':
+          description: Catálogo de estados
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrderStateCatalog'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+    post:
+      tags: [OrderStates]
+      operationId: createOrderStateCatalogVersion
+      summary: Crear una nueva versión del catálogo de estados
+      description: |
+        Crea una versión inmutable a partir de la versión activa indicada en base_version.
+        Los estados custom se declaran como adicionales o reemplazos. La versión anterior
+        pasa a inactiva y los pedidos existentes conservan su versión. La operación es
+        idempotente por Idempotency-Key.
+      parameters:
+        - $ref: '#/components/parameters/TenantId'
+        - name: Idempotency-Key
+          in: header
+          required: false
+          schema:
+            type: string
+            maxLength: 128
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CatalogVersionRequest'
+      responses:
+        '201':
+          description: Versión creada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrderStateCatalog'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Validation'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  /admin/tenants/{tenant_id}/order-states/versions:
+    get:
+      tags: [OrderStates]
+      operationId: listOrderStateCatalogVersions
+      summary: Listar las versiones del catálogo de estados
+      parameters:
+        - $ref: '#/components/parameters/TenantId'
+      responses:
+        '200':
+          description: Versiones del catálogo
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CatalogVersionList'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: JWT de operador con permiso platform_admin.
+  parameters:
+    TenantId:
+      name: tenant_id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+  responses:
+    BadRequest:
+      description: Solicitud inválida
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Unauthorized:
+      description: Falta autenticación válida
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Forbidden:
+      description: El operador no tiene permiso
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    NotFound:
+      description: Tenant, versión o catálogo inexistente
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Conflict:
+      description: La versión base cambió o hay una colisión de claves
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Validation:
+      description: Catálogo inválido o reemplazo no permitido
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    ServiceUnavailable:
+      description: El Medusa del tenant no está disponible
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+  schemas:
+    OrderStateCatalog:
+      type: object
+      required:
+        - tenant_id
+        - version
+        - active
+        - source
+        - states
+        - transitions
+      properties:
+        tenant_id:
+          type: string
+          format: uuid
+        version:
+          type: integer
+          minimum: 1
+        base_version:
+          type: integer
+          nullable: true
+          description: Versión de la que se derivó; null para la versión base.
+        active:
+          type: boolean
+          description: Solo una versión puede estar activa para pedidos nuevos.
+        source:
+          type: string
+          enum: [base, custom]
+        created_by:
+          type: string
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+        notes:
+          type: string
+          nullable: true
+        states:
+          type: array
+          items:
+            $ref: '#/components/schemas/StateDefinition'
+        transitions:
+          type: array
+          items:
+            $ref: '#/components/schemas/StateTransition'
+    StateDefinition:
+      type: object
+      required: [code, label, kind, is_terminal, position]
+      properties:
+        code:
+          type: string
+          pattern: '^[A-Z][A-Z0-9_]*$'
+        label:
+          type: string
+          description: Label visible en español (i18n para canónicos, texto para custom).
+        kind:
+          type: string
+          enum: [canonical, custom]
+        is_terminal:
+          type: boolean
+        position:
+          type: integer
+          minimum: 1
+        replaces_code:
+          type: string
+          nullable: true
+          description: Canónico intermedio reemplazado por este custom.
+    StateTransition:
+      type: object
+      required: [from, to]
+      properties:
+        from:
+          type: string
+        to:
+          type: string
+    StateChange:
+      type: object
+      required: [code, label, action]
+      properties:
+        code:
+          type: string
+          pattern: '^[A-Z][A-Z0-9_]*$'
+        label:
+          type: string
+          minLength: 1
+          maxLength: 128
+        action:
+          type: string
+          enum: [add, replace]
+        after:
+          type: string
+          nullable: true
+          description: Estado después del cual se inserta cuando action=add.
+        replaces_code:
+          type: string
+          nullable: true
+          description: Canónico intermedio a sustituir cuando action=replace.
+    CatalogVersionRequest:
+      type: object
+      required: [base_version, states]
+      properties:
+        base_version:
+          type: integer
+          minimum: 1
+          description: Versión activa sobre la que se construye la nueva versión.
+        states:
+          type: array
+          items:
+            $ref: '#/components/schemas/StateChange'
+          maxItems: 100
+        notes:
+          type: string
+          maxLength: 1000
+    CatalogVersionSummary:
+      type: object
+      required: [version, active, source]
+      properties:
+        version:
+          type: integer
+        base_version:
+          type: integer
+          nullable: true
+        active:
+          type: boolean
+        source:
+          type: string
+          enum: [base, custom]
+        created_by:
+          type: string
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+        notes:
+          type: string
+          nullable: true
+    CatalogVersionList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/CatalogVersionSummary'
+    Problem:
+      type: object
+      required: [type, title, status, code]
+      properties:
+        type:
+          type: string
+        title:
+          type: string
+        status:
+          type: integer
+        detail:
+          type: string
+        code:
+          type: string
+        errors:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
