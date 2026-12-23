@@ -3,6 +3,7 @@ import { Modules } from "@medusajs/framework/utils"
 import { Pool } from "pg"
 import { authorizeInternal } from "../../../lib/internal-auth"
 import { buildDatabaseUrl } from "../../../lib/db"
+import { OrderStateTransitionError } from "../../../services/order-state-types"
 import {
   type IngestedOrderPayload,
   upsertIngestedOrder,
@@ -43,6 +44,20 @@ export async function POST(req: MedusaRequest, res: MedusaResponse): Promise<voi
     })
     return
   }
+  if (body.mapping_version && body.mapping_version.length > 64) {
+    res.status(422).json({
+      code: "ORDER_VALIDATION_FAILED",
+      message: "mapping_version must be at most 64 characters",
+    })
+    return
+  }
+  if (body.raw_status.length > 128) {
+    res.status(422).json({
+      code: "ORDER_VALIDATION_FAILED",
+      message: "raw_status must be at most 128 characters",
+    })
+    return
+  }
   try {
     const orderService = req.scope.resolve(Modules.ORDER) as any
     const result = await upsertIngestedOrder(
@@ -58,10 +73,22 @@ export async function POST(req: MedusaRequest, res: MedusaResponse): Promise<voi
         external_order_id: body.external_order_id,
         event_id: body.event_id,
         mapping_missing: body.mapping_missing,
+        mapping_version: body.mapping_version ?? null,
+        state_catalog_version: result.state_catalog_version,
       })
     )
     res.status(result.created ? 201 : 200).json(result)
   } catch (error) {
+    if (error instanceof OrderStateTransitionError) {
+      res.status(error.status).json({
+        type: "about:blank",
+        title: error.code,
+        status: error.status,
+        detail: error.message,
+        code: error.code,
+      })
+      return
+    }
     res.status(500).json({
       code: "ORDER_INGESTION_FAILED",
       message: "The order could not be persisted",

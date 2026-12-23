@@ -75,3 +75,11 @@ partners.
 - Un cambio de plantilla debe acompañarse de una prueba de contrato de normalización y de una
   reconciliación de workflows existentes.
 - No se editan workflows de n8n desde el runtime Medusa.
+
+## Mapeo versionado (SPEC-003)
+
+El nodo `Normalize order` usa la tabla inyectada por `N8nAdapter` (`__STATUS_MAP__`) y emite
+`mapping_version` (`__MAPPING_VERSION__`) en el pedido normalizado. La tabla y su versión provienen
+de `ChannelSourceProfile` (`status_map` y `profile_version`); los workflows no tienen una tabla
+hardcodeada por tenant. Un cambio de versión se refleja en una nueva versión del workflow y no
+reescribe pedidos existentes. Los perfiles reales de los seis canales se completan en SPEC-007.

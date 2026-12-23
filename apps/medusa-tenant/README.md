@@ -45,6 +45,7 @@ Variables relevantes:
 
 ```text
 DATABASE_HOST, DATABASE_PORT, DATABASE_NAME, DATABASE_USER, DATABASE_PASSWORD
+DATABASE_SSL=false
 REDIS_URL
 JWT_SECRET, COOKIE_SECRET
 MEDUSA_INTERNAL_TOKEN
@@ -78,10 +79,10 @@ ejecución de cada tenant.
 
 El contrato de la API interna está en
 [`specs/002-webhook-ingestion/contracts/medusa-order-ingestion.openapi.yaml`](../../specs/002-webhook-ingestion/contracts/medusa-order-ingestion.openapi.yaml).
-La normalización de payloads de canal ocurre en n8n; Medusa solo valida el modelo común, aplica el
-estado canónico recibido, preserva el estado válido anterior cuando falta el mapeo y registra una
-alerta. Los estados custom y sus labels definitivos pertenecen a SPEC-003; esta implementación usa
-la tabla `order_status` y la migración de estados canónicos existente.
+La normalización de payloads de canal ocurre en n8n; Medusa valida el modelo común, crea el pedido
+en `CREATED`, aplica la transición contra el catálogo versionado del pedido, preserva el estado
+válido anterior cuando falta el mapeo y registra una alerta. La tabla `order_status` y la versión 1
+son la base; los estados custom se agregan como versiones nuevas del catálogo.
 
 El upsert se apoya en la restricción única parcial `(channel, external_order_id)`. Un mismo número
 de pedido en canales distintos es un pedido distinto. Los ítems se sincronizan con el módulo Order
@@ -89,7 +90,32 @@ de Medusa; los campos de canal se actualizan en la misma transacción lógica de
 
 ## Límites actuales
 
-Los estados custom se agregan con una migración propia del tenant en una etapa posterior; no se
-editan workflows de n8n desde este runtime. La autenticación del Panel Usuario se definirá sobre
-`panel_user` en la especificación del panel, no en este provisioning. La lectura de alertas usa
-`limit` y devuelve `next_cursor: null` en esta entrega.
+Los estados custom se agregan como versiones de datos del catálogo (no con una migración de código
+por tenant); no se editan workflows de n8n desde este runtime. La autenticación del Panel Usuario se
+definirá sobre `panel_user` en la especificación del panel, no en este provisioning. La lectura de
+alertas usa `limit` y devuelve `next_cursor: null` en esta entrega.
+
+## Catálogo versionado de estados (SPEC-003)
+
+La migración `Migration20260101000002.ts` implementa el catálogo versionado en la base de cada
+tenant. Agrega `order_state_catalog_version`, `order_state_definition`, `order_state_transition` y
+`order_status_history`, suma `order.state_catalog_version` y `order.mapping_version`, siembra la
+versión 1 con los siete estados canónicos, backfillea pedidos existentes y crea el trigger
+append-only del historial.
+
+- `GET /internal/order-states` y `GET /internal/order-states/versions` leen el catálogo.
+- `POST /internal/order-states` crea una versión custom desde `base_version`; es idempotente por
+  `client_request_id`.
+- `POST /internal/orders/{id}/transitions` valida y aplica una transición contra la versión fijada al
+  pedido.
+- `GET /internal/orders/{id}/status-history` devuelve el historial cronológico.
+- `POST /internal/orders` crea el pedido en `CREATED`, valida la primera transición antes de crear y
+  devuelve `422 INVALID_STATE_TRANSITION` cuando no es alcanzable.
+
+Los estados custom son adicionales o reemplazos por tenant; `CREATED`, `CANCELLED` y `FAILED` no se
+reemplazan. Un reemplazo de `DELIVERED` es un cierre terminal. Los pedidos existentes conservan su
+versión e historial. Los roles `admin` y `write` pueden transitar; `read` solo consulta.
+
+La implementación ya no requiere una migración de código por tenant para los estados custom: son
+versiones de datos del catálogo. Los perfiles reales de mapeo de los partners siguen en SPEC-007; el
+perfil `test-v1` se parametriza en n8n y Medusa conserva `mapping_version`.

@@ -1,0 +1,499 @@
+openapi: 3.0.3
+info:
+  title: Medusa Tenant Internal Order States API
+  version: 0.1.0
+  description: |
+    API interna del runtime Medusa de cada tenant para el catálogo versionado de estados,
+    las transiciones manuales y el historial. Requiere el token interno del tenant en
+    X-Internal-Token. El catálogo y el historial viven en la base del tenant; el control
+    plane no los duplica. El contrato de ingesta de pedidos se mantiene en
+    medusa-order-ingestion.openapi.yaml, que suma mapping_version y la validación de
+    transición.
+servers:
+  - url: http://medusa-backend-{tenant_slug}:9000
+    description: Runtime Medusa del tenant en la red interna de la plataforma.
+    variables:
+      tenant_slug:
+        default: cliente-demo
+security:
+  - internalToken: []
+tags:
+  - name: OrderStates
+    description: Catálogo versionado de estados
+  - name: OrderTransitions
+    description: Transiciones manuales de un pedido
+  - name: StatusHistory
+    description: Historial de cambios de estado
+paths:
+  /internal/order-states:
+    get:
+      tags: [OrderStates]
+      operationId: getInternalOrderStateCatalog
+      summary: Consultar el catálogo versionado del tenant
+      parameters:
+        - name: version
+          in: query
+          required: false
+          description: Versión a consultar; si falta, se usa la activa.
+          schema:
+            type: integer
+            minimum: 1
+      responses:
+        '200':
+          description: Catálogo de estados
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrderStateCatalog'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+    post:
+      tags: [OrderStates]
+      operationId: createInternalOrderStateCatalogVersion
+      summary: Crear una nueva versión del catálogo
+      description: |
+        Crea una versión inmutable a partir de base_version. Los estados custom se declaran
+        como adicionales o reemplazos. La versión anterior pasa a inactiva. La operación es
+        idempotente por client_request_id.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateCatalogVersionRequest'
+      responses:
+        '200':
+          description: La versión ya existía (replay idempotente)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrderStateCatalog'
+        '201':
+          description: Versión creada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrderStateCatalog'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Validation'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  /internal/order-states/versions:
+    get:
+      tags: [OrderStates]
+      operationId: listInternalOrderStateCatalogVersions
+      summary: Listar versiones del catálogo
+      responses:
+        '200':
+          description: Versiones del catálogo
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CatalogVersionList'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  /internal/orders/{order_id}/transitions:
+    post:
+      tags: [OrderTransitions]
+      operationId: transitionOrderStatus
+      summary: Ejecutar una transición de estado de un pedido
+      description: |
+        Valida la transición contra la versión de catálogo fijada al pedido, aplica el
+        cambio y registra una entrada de historial en la misma transacción. Un actor de
+        tipo user debe existir en panel_user y tener rol admin o write; read solo consulta.
+        La operación es idempotente por idempotency_key.
+      parameters:
+        - $ref: '#/components/parameters/OrderId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TransitionRequest'
+      responses:
+        '200':
+          description: Transición aplicada o replay idempotente
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TransitionResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/InvalidTransition'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  /internal/orders/{order_id}/status-history:
+    get:
+      tags: [StatusHistory]
+      operationId: getOrderStatusHistory
+      summary: Consultar el historial de estados de un pedido
+      parameters:
+        - $ref: '#/components/parameters/OrderId'
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+            default: 50
+        - name: cursor
+          in: query
+          required: false
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Historial cronológico
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StatusHistoryList'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+components:
+  securitySchemes:
+    internalToken:
+      type: apiKey
+      in: header
+      name: X-Internal-Token
+      description: Token interno inyectado por tenant desde el gestor de secretos.
+  parameters:
+    OrderId:
+      name: order_id
+      in: path
+      required: true
+      schema:
+        type: string
+  responses:
+    Unauthorized:
+      description: Token interno ausente o inválido
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Forbidden:
+      description: El rol del actor no permite iniciar la transición
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    NotFound:
+      description: Pedido, versión o estado inexistente
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Conflict:
+      description: Versión base desactualizada o clave de catálogo repetida
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Validation:
+      description: Catálogo inválido o reemplazo no permitido
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    InvalidTransition:
+      description: Transición no permitida para la versión del pedido
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    ServiceUnavailable:
+      description: Base o dependencia interna no disponible
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+  schemas:
+    OrderStateCatalog:
+      type: object
+      required: [version, active, source, states, transitions]
+      properties:
+        version:
+          type: integer
+          minimum: 1
+        base_version:
+          type: integer
+          nullable: true
+        active:
+          type: boolean
+        source:
+          type: string
+          enum: [base, custom]
+        created_by:
+          type: string
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+        notes:
+          type: string
+          nullable: true
+        states:
+          type: array
+          items:
+            $ref: '#/components/schemas/StateDefinition'
+        transitions:
+          type: array
+          items:
+            $ref: '#/components/schemas/StateTransition'
+    StateDefinition:
+      type: object
+      required: [code, label, kind, is_terminal, position]
+      properties:
+        code:
+          type: string
+          pattern: '^[A-Z][A-Z0-9_]*$'
+        label:
+          type: string
+        kind:
+          type: string
+          enum: [canonical, custom]
+        is_terminal:
+          type: boolean
+          description: true para los cierres y para un custom que reemplaza DELIVERED.
+        position:
+          type: integer
+          minimum: 1
+        replaces_code:
+          type: string
+          nullable: true
+    StateTransition:
+      type: object
+      required: [from, to]
+      properties:
+        from:
+          type: string
+        to:
+          type: string
+    StateChange:
+      type: object
+      required: [code, label, action]
+      properties:
+        code:
+          type: string
+          pattern: '^[A-Z][A-Z0-9_]*$'
+        label:
+          type: string
+          minLength: 1
+          maxLength: 128
+        action:
+          type: string
+          enum: [add, replace]
+        after:
+          type: string
+          nullable: true
+        replaces_code:
+          type: string
+          nullable: true
+          description: Canónico intermedio o DELIVERED a sustituir.
+    CreateCatalogVersionRequest:
+      type: object
+      required: [client_request_id, base_version, states]
+      properties:
+        client_request_id:
+          type: string
+          minLength: 1
+          maxLength: 128
+          description: Idempotency key del cliente; el provisioning usa el ID del intento.
+        base_version:
+          type: integer
+          minimum: 1
+        states:
+          type: array
+          items:
+            $ref: '#/components/schemas/StateChange'
+          maxItems: 100
+        notes:
+          type: string
+          maxLength: 1000
+    CatalogVersionSummary:
+      type: object
+      required: [version, active, source]
+      properties:
+        version:
+          type: integer
+        base_version:
+          type: integer
+          nullable: true
+        active:
+          type: boolean
+        source:
+          type: string
+          enum: [base, custom]
+        created_by:
+          type: string
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+        notes:
+          type: string
+          nullable: true
+    CatalogVersionList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/CatalogVersionSummary'
+    Actor:
+      type: object
+      required: [type, id]
+      properties:
+        type:
+          type: string
+          enum: [system, user]
+        id:
+          type: string
+          description: ID o email del usuario, o system para la ingesta.
+    TransitionRequest:
+      type: object
+      required: [to_status, actor]
+      properties:
+        to_status:
+          type: string
+        actor:
+          $ref: '#/components/schemas/Actor'
+        channel:
+          type: string
+          default: panel
+          maxLength: 64
+        idempotency_key:
+          type: string
+          maxLength: 255
+        reason:
+          type: string
+          maxLength: 500
+    TransitionResponse:
+      type: object
+      required:
+        - order_id
+        - from_status
+        - to_status
+        - history_id
+        - catalog_version
+        - changed_by
+        - changed_by_type
+        - occurred_at
+      properties:
+        order_id:
+          type: string
+        from_status:
+          type: string
+        to_status:
+          type: string
+        history_id:
+          type: string
+          format: uuid
+        catalog_version:
+          type: integer
+        changed_by:
+          type: string
+        changed_by_type:
+          type: string
+          enum: [system, user]
+        occurred_at:
+          type: string
+          format: date-time
+    StatusHistoryEntry:
+      type: object
+      required:
+        - id
+        - order_id
+        - to_status
+        - changed_by
+        - changed_by_type
+        - channel
+        - catalog_version
+        - occurred_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        order_id:
+          type: string
+        from_status:
+          type: string
+          nullable: true
+        to_status:
+          type: string
+        changed_by:
+          type: string
+        changed_by_type:
+          type: string
+          enum: [system, user]
+        channel:
+          type: string
+        event_id:
+          type: string
+          nullable: true
+        idempotency_key:
+          type: string
+          nullable: true
+        catalog_version:
+          type: integer
+        reason:
+          type: string
+          nullable: true
+        metadata:
+          type: object
+          additionalProperties: true
+          nullable: true
+        occurred_at:
+          type: string
+          format: date-time
+    StatusHistoryList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/StatusHistoryEntry'
+        next_cursor:
+          type: string
+          nullable: true
+    Problem:
+      type: object
+      required: [type, title, status, code]
+      properties:
+        type:
+          type: string
+        title:
+          type: string
+        status:
+          type: integer
+        detail:
+          type: string
+        code:
+          type: string
+        errors:
+          type: array
+          items:
+            type: object
+            additionalProperties: true

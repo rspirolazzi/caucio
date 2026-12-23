@@ -12,6 +12,7 @@ from admin_api.integrations.protocols import (
     IntegrationError,
     ProvisioningContext,
 )
+from admin_api.services.ingestion.channel_profiles import get_channel_profile
 
 
 class N8nAdapter(HttpAdapter):
@@ -151,6 +152,9 @@ class N8nAdapter(HttpAdapter):
                 credential_ref.external_id if credential_ref is not None else ""
             ),
         }
+        profile = get_channel_profile(channel)
+        values["status_map"] = json.dumps(profile.status_map)
+        values["mapping_version"] = profile.mapping_version
         if parameters:
             values.update(parameters)
         content = self._replace_placeholders(content, values)
@@ -205,6 +209,7 @@ class N8nAdapter(HttpAdapter):
                 "channel": channel.value,
                 "template_version": version,
                 "webhook_path": values["webhook_path"],
+                "mapping_version": values["mapping_version"],
             },
         )
         await self.activate_workflow(ref)

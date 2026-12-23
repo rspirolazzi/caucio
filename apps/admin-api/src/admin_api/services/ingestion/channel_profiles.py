@@ -24,6 +24,12 @@ class ChannelSourceProfile:
     required_fields: tuple[str, ...]
     profile_version: str = "test-v1"
 
+    @property
+    def mapping_version(self) -> str:
+        """Version of the raw-to-canonical status table used by n8n."""
+
+        return self.profile_version
+
     def public_verifier_profile(self) -> dict[str, object]:
         return {
             "type": "hmac",

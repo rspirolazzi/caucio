@@ -29,10 +29,12 @@ paths:
       summary: Crear o actualizar un pedido normalizado
       description: |
         Hace upsert por (channel, external_order_id) dentro de la base del tenant.
-        Un pedido nuevo se crea; uno existente se actualiza sin crear otro. Los campos
-        opcionales ausentes conservan el valor conocido. Si mapping_missing es true, el
-        estado nuevo queda en CREATED y se registra una alerta; un pedido existente
-        conserva su último estado válido.
+        Un pedido nuevo se crea en CREATED y se registra su historial; uno existente se
+        actualiza sin crear otro. Los campos opcionales ausentes conservan el valor conocido.
+        Si mapping_missing es true, se registra una alerta y no se intenta transición de
+        estado; un pedido existente conserva su último estado válido. Un estado alcanzable
+        se valida contra el catálogo versionado del pedido. Una transición inválida devuelve
+        422 INVALID_STATE_TRANSITION sin crear ni modificar el pedido.
       parameters:
         - $ref: '#/components/parameters/InternalToken'
       requestBody:
@@ -67,7 +69,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Problem'
         '422':
-          description: El estado canónico o el canal no son válidos
+          description: El estado canónico, el canal o la transición no son válidos
           content:
             application/problem+json:
               schema:
@@ -236,6 +238,11 @@ components:
           minLength: 1
         mapping_missing:
           type: boolean
+        mapping_version:
+          type: string
+          maxLength: 64
+          nullable: true
+          description: Versión de la tabla de mapeo usada por n8n.
         customer:
           $ref: '#/components/schemas/Customer'
         items:
@@ -256,7 +263,7 @@ components:
           format: date-time
     OrderUpsertResponse:
       type: object
-      required: [order_id, created, updated, raw_status]
+      required: [order_id, created, updated, raw_status, state_catalog_version, mapping_version]
       properties:
         order_id:
           type: string
@@ -272,6 +279,13 @@ components:
         raw_status:
           type: string
         mapping_alert_id:
+          type: string
+          nullable: true
+        state_catalog_version:
+          type: integer
+          minimum: 1
+          description: Versión del catálogo de estados fijada al pedido.
+        mapping_version:
           type: string
           nullable: true
     IngestionAlert:

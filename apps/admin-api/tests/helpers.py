@@ -26,6 +26,7 @@ async def intake_tenant(
     channels: list[str] | None = None,
     plan_code: str = "starter",
     initial_users: list[dict[str, str]] | None = None,
+    order_states: list[dict[str, Any]] | None = None,
     idempotency_key: str | None = None,
 ) -> IntakeResult:
     request = TenantCreateRequest(
@@ -41,6 +42,7 @@ async def intake_tenant(
                 else [{"email": "admin@cliente-demo.example", "role": "admin"}]
             )
         ],
+        order_states=order_states or [],
     )
     return await create_tenant(
         session,
@@ -86,6 +88,7 @@ def tenant_payload(
     plan_code: str = "starter",
     channels: list[str] | None = None,
     initial_users: list[dict[str, str]] | None = None,
+    order_states: list[dict[str, Any]] | None = None,
 ) -> dict:
     return {
         "name": name,
@@ -95,6 +98,7 @@ def tenant_payload(
         "initial_users": initial_users
         if initial_users is not None
         else [{"email": "admin@cliente-demo.example", "role": "admin"}],
+        "order_states": order_states or [],
     }
 
 

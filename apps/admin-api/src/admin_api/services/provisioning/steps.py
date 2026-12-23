@@ -33,6 +33,7 @@ def build_step_plan(channels: list[Channel]) -> list[StepSpec]:
             ("tenant_database", None),
             ("medusa_instance", None),
             ("medusa_bootstrap", None),
+            ("order_state_catalog", None),
             ("initial_users", None),
             ("health_check", None),
             ("activate_tenant", None),

@@ -4,6 +4,7 @@ import asyncio
 import time
 import uuid
 from dataclasses import replace
+from typing import Any
 
 import httpx
 
@@ -26,8 +27,10 @@ class MedusaAdapter:
         self.docker_runtime = docker_runtime
         self._tokens: dict[str, str] = {}
 
-    def _headers(self, instance_ref: ExternalRef) -> dict[str, str]:
-        token = self._tokens.get(instance_ref.external_id)
+    def _headers(
+        self, instance_ref: ExternalRef, *, internal_token: str | None = None
+    ) -> dict[str, str]:
+        token = internal_token or self._tokens.get(instance_ref.external_id)
         if token is None and self.settings.medusa_admin_api_token is not None:
             token = self.settings.medusa_admin_api_token.get_secret_value()
         if token is None:
@@ -150,6 +153,156 @@ class MedusaAdapter:
 
     async def delete_instance(self, instance_ref: ExternalRef) -> None:
         await self.docker_runtime.remove_container(instance_ref.external_id)
+
+    def _order_state_error(self, response: httpx.Response) -> IntegrationError:
+        if response.status_code >= 500:
+            return IntegrationError(
+                "MEDUSA_UNAVAILABLE",
+                "Medusa returned a server error",
+                transient=True,
+            )
+        try:
+            data = response.json()
+        except ValueError:
+            data = {}
+        code = str(data.get("code") or "ORDER_STATE_FAILED")
+        detail = str(data.get("detail") or data.get("message") or "Medusa rejected the request")
+        if response.status_code in {401, 403}:
+            return IntegrationError("MEDUSA_UNAUTHORIZED", detail)
+        if response.status_code == 404:
+            return IntegrationError("STATE_NOT_FOUND", detail)
+        if response.status_code == 409:
+            return IntegrationError(code, detail)
+        if response.status_code == 422:
+            return IntegrationError(code, detail)
+        return IntegrationError(code, detail)
+
+    async def get_order_state_catalog(
+        self,
+        instance_ref: ExternalRef,
+        *,
+        version: int | None = None,
+        internal_token: str | None = None,
+    ) -> dict[str, Any]:
+        params: dict[str, int] = {}
+        if version is not None:
+            params["version"] = version
+        try:
+            async with httpx.AsyncClient(
+                timeout=20.0,
+                headers=self._headers(instance_ref, internal_token=internal_token),
+            ) as client:
+                response = await client.get(
+                    f"{self._base_url(instance_ref)}/internal/order-states",
+                    params=params,
+                )
+        except httpx.HTTPError as exc:
+            raise IntegrationError(
+                "MEDUSA_UNAVAILABLE", "Medusa is unreachable", transient=True
+            ) from exc
+        if response.status_code != 200:
+            raise self._order_state_error(response)
+        return dict(response.json())
+
+    async def list_order_state_versions(
+        self,
+        instance_ref: ExternalRef,
+        *,
+        internal_token: str | None = None,
+    ) -> dict[str, Any]:
+        try:
+            async with httpx.AsyncClient(
+                timeout=20.0,
+                headers=self._headers(instance_ref, internal_token=internal_token),
+            ) as client:
+                response = await client.get(
+                    f"{self._base_url(instance_ref)}/internal/order-states/versions"
+                )
+        except httpx.HTTPError as exc:
+            raise IntegrationError(
+                "MEDUSA_UNAVAILABLE", "Medusa is unreachable", transient=True
+            ) from exc
+        if response.status_code != 200:
+            raise self._order_state_error(response)
+        return dict(response.json())
+
+    async def create_order_state_catalog(
+        self,
+        instance_ref: ExternalRef,
+        payload: dict[str, Any],
+        *,
+        internal_token: str | None = None,
+    ) -> dict[str, Any]:
+        try:
+            async with httpx.AsyncClient(
+                timeout=20.0,
+                headers=self._headers(instance_ref, internal_token=internal_token),
+            ) as client:
+                response = await client.post(
+                    f"{self._base_url(instance_ref)}/internal/order-states",
+                    json=payload,
+                )
+        except httpx.HTTPError as exc:
+            raise IntegrationError(
+                "MEDUSA_UNAVAILABLE", "Medusa is unreachable", transient=True
+            ) from exc
+        if response.status_code not in {200, 201}:
+            raise self._order_state_error(response)
+        return dict(response.json())
+
+    async def get_order_status_history(
+        self,
+        instance_ref: ExternalRef,
+        order_id: str,
+        *,
+        limit: int = 50,
+        cursor: str | None = None,
+        internal_token: str | None = None,
+    ) -> dict[str, Any]:
+        params: dict[str, str | int] = {"limit": limit}
+        if cursor:
+            params["cursor"] = cursor
+        try:
+            async with httpx.AsyncClient(
+                timeout=20.0,
+                headers=self._headers(instance_ref, internal_token=internal_token),
+            ) as client:
+                response = await client.get(
+                    f"{self._base_url(instance_ref)}/internal/orders/{order_id}/status-history",
+                    params=params,
+                )
+        except httpx.HTTPError as exc:
+            raise IntegrationError(
+                "MEDUSA_UNAVAILABLE", "Medusa is unreachable", transient=True
+            ) from exc
+        if response.status_code != 200:
+            raise self._order_state_error(response)
+        return dict(response.json())
+
+    async def transition_order_status(
+        self,
+        instance_ref: ExternalRef,
+        order_id: str,
+        payload: dict[str, Any],
+        *,
+        internal_token: str | None = None,
+    ) -> dict[str, Any]:
+        try:
+            async with httpx.AsyncClient(
+                timeout=20.0,
+                headers=self._headers(instance_ref, internal_token=internal_token),
+            ) as client:
+                response = await client.post(
+                    f"{self._base_url(instance_ref)}/internal/orders/{order_id}/transitions",
+                    json=payload,
+                )
+        except httpx.HTTPError as exc:
+            raise IntegrationError(
+                "MEDUSA_UNAVAILABLE", "Medusa is unreachable", transient=True
+            ) from exc
+        if response.status_code != 200:
+            raise self._order_state_error(response)
+        return dict(response.json())
 
     async def list_order_alerts(
         self,
