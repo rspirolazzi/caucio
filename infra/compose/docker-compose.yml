@@ -1,4 +1,4 @@
-﻿services:
+services:
   postgres-platform:
     image: postgres:16-alpine
     environment:
@@ -149,6 +149,8 @@
       CONVOY_REDIS_HOST: redis
       CONVOY_REDIS_PORT: "6379"
       CONVOY_REDIS_DATABASE: "1"
+      CONVOY_JWT_SECRET: ${CONVOY_JWT_SECRET}
+      CONVOY_JWT_REFRESH_SECRET: ${CONVOY_JWT_REFRESH_SECRET}
     depends_on:
       postgres-convoy:
         condition: service_healthy
