@@ -143,7 +143,7 @@
   convoy-migrate:
     profiles: ["integrations"]
     image: getconvoy/convoy:latest
-    command: ["convoy", "migrate", "up"]
+    command: ["migrate", "up"]
     environment:
       CONVOY_DATABASE_DSN: postgres://${POSTGRES_CONVOY_USER:-convoy}:${POSTGRES_CONVOY_PASSWORD}@postgres-convoy:5432/convoy
       CONVOY_REDIS_HOST: redis
@@ -159,7 +159,7 @@
   convoy:
     profiles: ["integrations"]
     image: getconvoy/convoy:latest
-    command: ["convoy", "server"]
+    command: ["server"]
     environment:
       CONVOY_DATABASE_DSN: postgres://${POSTGRES_CONVOY_USER:-convoy}:${POSTGRES_CONVOY_PASSWORD}@postgres-convoy:5432/convoy
       CONVOY_REDIS_HOST: redis
@@ -252,4 +252,5 @@ networks:
   platform:
     name: platform
     driver: bridge
+
 
