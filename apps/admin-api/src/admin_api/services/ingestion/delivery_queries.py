@@ -7,6 +7,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from admin_api.core.errors import AppError, ErrorCode
 from admin_api.domain.channels import Channel
 from admin_api.domain.ingestion import ChannelSourceConfig
 from admin_api.domain.provisioning import (
@@ -17,6 +18,9 @@ from admin_api.domain.provisioning import (
     TenantResource,
 )
 from admin_api.integrations.convoy_read import (
+    ALWAYS,
+    CONVOY_STATUSES,
+    convoy_period,
     deliveries_for_channel,
     metrics_for_channel,
 )
@@ -24,6 +28,7 @@ from admin_api.integrations.protocols import ExternalRef, IntegrationError
 from admin_api.schemas.ingestion import (
     IngestionAlert,
     IngestionAlertList,
+    WebhookDelivery,
     WebhookDeliveryList,
     WebhookMetric,
     WebhookMetricsResponse,
@@ -41,6 +46,21 @@ async def _source_configs(
     ]
 
 
+def _utc(value: datetime) -> datetime:
+    return value if value.tzinfo else value.replace(tzinfo=UTC)
+
+
+def _period(start: datetime, end: datetime) -> tuple[datetime, datetime]:
+    if start > end:
+        # Otherwise it would answer that there was nothing.
+        raise AppError(
+            status_code=422,
+            code=ErrorCode.VALIDATION_ERROR,
+            detail="The period starts after its end",
+        )
+    return start, end
+
+
 async def webhook_metrics(
     session: AsyncSession,
     *,
@@ -50,23 +70,20 @@ async def webhook_metrics(
     end: datetime | None,
     stack: Any,
 ) -> WebhookMetricsResponse:
-    end = end or datetime.now(UTC)
-    start = start or (end - timedelta(days=1))
-    if start.tzinfo is None:
-        start = start.replace(tzinfo=UTC)
-    if end.tzinfo is None:
-        end = end.replace(tzinfo=UTC)
+    end = _utc(end or datetime.now(UTC))
+    start, end = _period(_utc(start) if start else end - timedelta(days=1), end)
+    params = convoy_period(start, end)
     items: list[WebhookMetric] = []
     for config in await _source_configs(session, tenant_id, channel):
         events = await stack.convoy.list_events(
-            config.convoy_project_id, source_id=config.source_id
+            config.convoy_project_id, source_id=config.source_id, params=params
         )
         deliveries = await stack.convoy.list_event_deliveries(
-            config.convoy_project_id, endpoint_id=config.endpoint_id
+            config.convoy_project_id, endpoint_id=config.endpoint_id, params=params
         )
         items.append(
             metrics_for_channel(
-                config.channel.value,
+                config.channel,
                 source_id=config.source_id,
                 events=events,
                 deliveries=deliveries,
@@ -91,38 +108,47 @@ async def webhook_deliveries(
     channel: Channel | None,
     status: str | None,
     event_id: str | None,
+    start: datetime | None,
+    end: datetime | None,
     limit: int,
     cursor: str | None = None,
     stack: Any,
 ) -> WebhookDeliveryList:
+    """The newest first, of every channel."""
     offset = 0
     if cursor:
         try:
             offset = max(0, int(cursor))
         except ValueError:
             offset = 0
-    items: list[Any] = []
+    start, end = _period(_utc(start or ALWAYS), _utc(end or datetime.now(UTC)))
+    # Convoy filters too, so that what is looked for is in the pages that are read.
+    params: dict[str, Any] = convoy_period(start, end)
+    if status:
+        params["status"] = list(CONVOY_STATUSES[status])
+    if event_id:
+        params["eventId"] = event_id
+    items: list[WebhookDelivery] = []
+    truncated = False
     for config in await _source_configs(session, tenant_id, channel):
-        events = await stack.convoy.list_events(
-            config.convoy_project_id, source_id=config.source_id
-        )
         deliveries = await stack.convoy.list_event_deliveries(
-            config.convoy_project_id, endpoint_id=config.endpoint_id
+            config.convoy_project_id, endpoint_id=config.endpoint_id, params=params
         )
-        items.extend(
-            deliveries_for_channel(
-                config.channel.value,
-                source_id=config.source_id,
-                events=events,
-                deliveries=deliveries,
-                event_id=event_id,
-                status=status,
-                limit=offset + limit + 1,
-            )
+        truncated = truncated or deliveries.truncated
+        items += deliveries_for_channel(
+            config.channel,
+            source_id=config.source_id,
+            deliveries=deliveries,
+            start=start,
+            end=end,
+            event_id=event_id,
+            status=status,
         )
-    page = items[offset : offset + limit]
+    items.sort(key=lambda item: (item.received_at, item.delivery_id), reverse=True)
     next_cursor = str(offset + limit) if len(items) > offset + limit else None
-    return WebhookDeliveryList(items=page, next_cursor=next_cursor)
+    return WebhookDeliveryList(
+        items=items[offset : offset + limit], next_cursor=next_cursor, truncated=truncated
+    )
 
 
 async def _medusa_instance(

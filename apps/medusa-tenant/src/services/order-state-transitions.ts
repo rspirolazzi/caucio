@@ -98,11 +98,18 @@ export async function resolveActorRole(
 ): Promise<"admin" | "write" | "system"> {
   if (actor.type === "system") return "system"
   const result = await pool.query(
-    `SELECT id, role FROM panel_user
-      WHERE id::text = $1 OR lower(email) = lower($1)
+    `SELECT id, role, must_change_password FROM panel_user
+      WHERE (id::text = $1 OR lower(email) = lower($1)) AND revoked_at IS NULL
       LIMIT 1`,
     [actor.id]
   )
+  if (result.rows[0]?.must_change_password) {
+    throw new OrderStateTransitionError(
+      403,
+      "PASSWORD_CHANGE_REQUIRED",
+      "The temporary password has to be changed first"
+    )
+  }
   const role = result.rows[0]?.role as string | undefined
   if (!role || (role !== "admin" && role !== "write")) {
     throw new OrderStateTransitionError(

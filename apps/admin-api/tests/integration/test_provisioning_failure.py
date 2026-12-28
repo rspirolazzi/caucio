@@ -201,5 +201,5 @@ async def test_repeating_the_step_of_the_users_does_not_duplicate_them(
         ).scalars()
         if row.resource_type == ResourceType.PANEL_USER
     ]
-    assert [row.external_id for row in panel_users] == [user["external_id"]]
+    assert [row.external_id for row in panel_users] == [user["id"]]
     assert not [name for name in stack.state.secrets if "user" in name]

@@ -15,7 +15,8 @@ credenciales en `.env`.
 - Linux con Docker Engine y Docker Compose.
 - Python 3.12 para el desarrollo del proyecto `admin-api`.
 - Acceso de lectura/escritura al checkout del repositorio.
-- Un token de operador con el permiso `platform_admin` para la API.
+- El token fijo de desarrollo (`DEV_BEARER_TOKEN`). Solo vale con `APP_ENV=local` y `AUTH_MODE=dev`; los operadores usan
+  el [Panel Admin](../006-admin-panel/quickstart.md).
 - Para el modo sandbox: URLs y credenciales de los servicios globales; para el modo fake no se
   requieren credenciales de partners.
 
@@ -78,9 +79,9 @@ proyecto usa SQLite y adaptadores falsos, por lo que no necesita el stack de Doc
 
 ## Autenticación del operador
 
-La API exige `Authorization: Bearer <token>` con el permiso `platform_admin`. En la configuración
-local se habilita un modo de desarrollo con un token inyectado por `.env`; en producción se valida
-un JWT contra el proveedor OIDC/JWKS. El quickstart asume que `ADMIN_TOKEN` está definido en la
+Los operadores entran con su cuenta en el Panel Admin (SPEC-005). Para esta guía, con `APP_ENV=local` y
+`AUTH_MODE=dev`, la API acepta también `Authorization: Bearer` con el `DEV_BEARER_TOKEN` del `.env`. Fuera de
+`local` ese token no existe. El quickstart asume que `ADMIN_TOKEN` está definido en la
 sesión:
 
 ```bash

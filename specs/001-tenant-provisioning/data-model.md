@@ -212,7 +212,8 @@ en el Documento Técnico: Medusa `/health`, Convoy `/health`, n8n `/healthz` y K
 
 - **Usuario del Panel Usuario**: entidad de la identidad de Medusa del tenant. Atributos de negocio:
   email, rol (`admin`, `write`, `read`), estado y obligación de cambio de contraseña. La base de
-  plataforma guarda una referencia en `tenant_resources` (`panel_user`); no guarda la contraseña, su hash ni el token de Medusa.
+  plataforma guarda una referencia en `tenant_resources` (`panel_user`); no guarda la contraseña, su hash ni el token de Medusa. Desde SPEC-005 el estado puede ser
+  `pending`, `active` o `revoked`, el detalle del tenant ya no incluye los usuarios y se leen siempre de su base.
 - **Licencia**: entidad de Keygate. Incluye plan, entitlements y estado. La plataforma guarda la
   referencia (`keygate_license`) y la referencia al secreto de la licencia si el proveedor la
   devuelve.

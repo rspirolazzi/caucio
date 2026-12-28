@@ -131,7 +131,43 @@ export interface paths {
         /** Listar los usuarios del comercio */
         get: operations["listTenantUsers"];
         put?: never;
+        /** Crear un usuario del comercio */
+        post: operations["createTenantUser"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/tenants/{tenant_id}/users/{user_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
         post?: never;
+        /** Revocar un usuario */
+        delete: operations["revokeTenantUser"];
+        options?: never;
+        head?: never;
+        /** Cambiar el rol */
+        patch: operations["changeTenantUserRole"];
+        trace?: never;
+    };
+    "/admin/tenants/{tenant_id}/users/{user_id}/temporary-password": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Generar una contraseña temporal nueva */
+        post: operations["resetTenantUserPassword"];
         delete?: never;
         options?: never;
         head?: never;
@@ -480,6 +516,75 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/operators": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Listar operadores */
+        get: operations["listOperators"];
+        put?: never;
+        /** Crear un operador */
+        post: operations["createOperator"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/operators/{operator_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Cambiar el rol o el estado */
+        patch: operations["updateOperator"];
+        trace?: never;
+    };
+    "/admin/operators/{operator_id}/reset-access": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Restablecer contraseña y segundo factor */
+        post: operations["resetOperatorAccess"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/activity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Consultar la actividad, de la más nueva a la más vieja */
+        get: operations["listActivity"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/auth/login": {
         parameters: {
             query?: never;
@@ -689,6 +794,54 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** ActivityItem */
+        ActivityItem: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Occurred At
+             * Format: date-time
+             */
+            occurred_at: string;
+            /** Actor */
+            actor: string | null;
+            /** Action */
+            action: string;
+            /** Tenant Id */
+            tenant_id: string | null;
+            /** Tenant Name */
+            tenant_name: string | null;
+            target_type: components["schemas"]["ActivityTarget"] | null;
+            /** Target Id */
+            target_id: string | null;
+            outcome: components["schemas"]["ActivityOutcome"] | null;
+            /** Operation Status */
+            operation_status: string | null;
+            /** Error Code */
+            error_code: string | null;
+            /** Correlation Id */
+            correlation_id: string;
+        };
+        /**
+         * ActivityOutcome
+         * @enum {string}
+         */
+        ActivityOutcome: "succeeded" | "accepted" | "rejected" | "failed";
+        /** ActivityPage */
+        ActivityPage: {
+            /** Items */
+            items: components["schemas"]["ActivityItem"][];
+            /** Next Cursor */
+            next_cursor: string | null;
+        };
+        /**
+         * ActivityTarget
+         * @enum {string}
+         */
+        ActivityTarget: "channel" | "panel_user" | "operator";
         /** CatalogVersionList */
         CatalogVersionList: {
             /** Items */
@@ -1189,11 +1342,74 @@ export interface components {
             /** Otpauth Uri */
             otpauth_uri: string;
         };
+        /** OperatorCreateRequest */
+        OperatorCreateRequest: {
+            /**
+             * Email
+             * Format: email
+             */
+            email: string;
+            role: components["schemas"]["OperatorRole"];
+        };
+        /** OperatorList */
+        OperatorList: {
+            /** Items */
+            items: components["schemas"]["OperatorView"][];
+        };
         /**
          * OperatorRole
          * @enum {string}
          */
         OperatorRole: "admin" | "read";
+        /**
+         * OperatorStatus
+         * @enum {string}
+         */
+        OperatorStatus: "active" | "disabled";
+        /** OperatorUpdateRequest */
+        OperatorUpdateRequest: {
+            role: components["schemas"]["OperatorRole"];
+            status: components["schemas"]["OperatorStatus"];
+            expected_role: components["schemas"]["OperatorRole"];
+            expected_status: components["schemas"]["OperatorStatus"];
+        };
+        /** OperatorView */
+        OperatorView: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Email */
+            email: string;
+            role: components["schemas"]["OperatorRole"];
+            status: components["schemas"]["OperatorStatus"];
+            /** Setup Pending */
+            setup_pending: boolean;
+            /** Locked */
+            locked: boolean;
+            /** Last Login At */
+            last_login_at: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+        };
+        /**
+         * OperatorWithPassword
+         * @description The password is not stored, so it cannot be shown again.
+         */
+        OperatorWithPassword: {
+            operator: components["schemas"]["OperatorView"];
+            /** Temporary Password */
+            temporary_password: string;
+            /**
+             * Expires At
+             * Format: date-time
+             */
+            expires_at: string;
+        };
         /** OrderPresence */
         OrderPresence: {
             /** Online */
@@ -1256,6 +1472,15 @@ export interface components {
             /** Revoked At */
             revoked_at: string | null;
         };
+        /** PanelUserCreateRequest */
+        PanelUserCreateRequest: {
+            /**
+             * Email
+             * Format: email
+             */
+            email: string;
+            role: components["schemas"]["PanelUserRole"];
+        };
         /** PanelUserList */
         PanelUserList: {
             /** Limit */
@@ -1268,6 +1493,25 @@ export interface components {
          * @enum {string}
          */
         PanelUserRole: "admin" | "write" | "read";
+        /** PanelUserRoleRequest */
+        PanelUserRoleRequest: {
+            role: components["schemas"]["PanelUserRole"];
+            expected_role: components["schemas"]["PanelUserRole"];
+        };
+        /**
+         * PanelUserWithPassword
+         * @description The password is not stored, so it cannot be shown again.
+         */
+        PanelUserWithPassword: {
+            user: components["schemas"]["PanelUser"];
+            /** Temporary Password */
+            temporary_password: string;
+            /**
+             * Expires At
+             * Format: date-time
+             */
+            expires_at: string;
+        };
         /** PasswordSetupRequest */
         PasswordSetupRequest: {
             /** New Password */
@@ -1770,6 +2014,11 @@ export interface components {
             items: components["schemas"]["WebhookDelivery"][];
             /** Next Cursor */
             next_cursor?: string | null;
+            /**
+             * Truncated
+             * @description There are older ones that are not in any page.
+             */
+            truncated: boolean;
         };
         /** WebhookMetric */
         WebhookMetric: {
@@ -1780,10 +2029,20 @@ export interface components {
             delivered: number;
             /** Failed */
             failed: number;
+            /**
+             * Discarded
+             * @description Accepted while the channel was not receiving orders.
+             */
+            discarded: number;
             /** Retried */
             retried: number;
             /** Last Error */
             last_error?: string | null;
+            /**
+             * Truncated
+             * @description Only the newest were counted, and there are more.
+             */
+            truncated: boolean;
         };
         /** WebhookMetricsResponse */
         WebhookMetricsResponse: {
@@ -2160,6 +2419,139 @@ export interface operations {
             };
         };
     };
+    createTenantUser: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tenant_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PanelUserCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PanelUserWithPassword"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    revokeTenantUser: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tenant_id: string;
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    changeTenantUserRole: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tenant_id: string;
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PanelUserRoleRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PanelUser"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    resetTenantUserPassword: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tenant_id: string;
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PanelUserWithPassword"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     getChannelSourceConfig: {
         parameters: {
             query?: never;
@@ -2333,6 +2725,8 @@ export interface operations {
                 channel?: components["schemas"]["Channel"] | null;
                 status?: ("received" | "delivered" | "failed" | "discarded") | null;
                 event_id?: string | null;
+                from?: string | null;
+                to?: string | null;
                 cursor?: string | null;
                 limit?: number;
             };
@@ -2902,6 +3296,162 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ChannelChangeView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    listOperators: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OperatorList"];
+                };
+            };
+        };
+    };
+    createOperator: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OperatorCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OperatorWithPassword"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    updateOperator: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                operator_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OperatorUpdateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OperatorView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    resetOperatorAccess: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                operator_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OperatorWithPassword"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    listActivity: {
+        parameters: {
+            query?: {
+                tenant_id?: string | null;
+                actor?: string | null;
+                from?: string | null;
+                /** @description Sin incluir ese instante. */
+                to?: string | null;
+                cursor?: string | null;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ActivityPage"];
                 };
             };
             /** @description Validation Error */

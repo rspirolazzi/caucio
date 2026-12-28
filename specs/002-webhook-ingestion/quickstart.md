@@ -19,7 +19,8 @@ prueba; los perfiles reales de los seis canales se incorporan con SPEC-007.
   (para el alias público), o el perfil local de integración definido en el plan de tareas.
 - La imagen `medusa-tenant:local` construida.
 - Python 3.12 y `apps/admin-api/.venv` para ejecutar las pruebas del proyecto Python.
-- Un token de operador con permiso `platform_admin`.
+- El token fijo de desarrollo (`DEV_BEARER_TOKEN`). Solo vale con `APP_ENV=local` y `AUTH_MODE=dev`; los operadores usan
+  el [Panel Admin](../006-admin-panel/quickstart.md).
 - Un perfil de canal de prueba con:
   - header `X-Test-Signature`;
   - HMAC-SHA256 en hex sobre el cuerpo crudo;

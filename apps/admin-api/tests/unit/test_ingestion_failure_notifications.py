@@ -7,6 +7,7 @@ import pytest
 import respx
 
 from admin_api.integrations.convoy import ConvoyAdapter
+from admin_api.integrations.convoy_read import _status, is_exhausted
 from admin_api.services.notifications.ingestion_failures import group_failures
 
 SINCE = datetime(2026, 1, 1, 6, tzinfo=UTC)
@@ -52,6 +53,15 @@ async def test_only_exhausted_deliveries_are_counted() -> None:
     ]
     assert all(set(group) == {"channel", "reason", "count", "window_start"} for group in groups)
     assert "ana@" not in str(groups)
+
+
+def test_the_panel_and_the_report_agree() -> None:
+    """The panel shows the discarded ones apart, and the tenant is told about both."""
+    records = [{"status": status} for status in ("Failure", "Discarded", "Success", "Retry")]
+    assert [_status(record) for record in records] == [
+        "failed", "discarded", "delivered", "received",
+    ]
+    assert [is_exhausted(record) for record in records] == [True, True, False, False]
 
 
 @pytest.mark.asyncio

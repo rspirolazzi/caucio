@@ -16,7 +16,8 @@ incorporan con SPEC-007.
 - Stack de plataforma con `admin-api`, PostgreSQL de plataforma, PostgreSQL de tenants, Redis y
   `medusa-tenant`.
 - Un tenant activo con un Medusa sano y su token interno.
-- Un operador de plataforma con permiso `platform_admin`.
+- El token fijo de desarrollo (`DEV_BEARER_TOKEN`). Solo vale con `APP_ENV=local` y `AUTH_MODE=dev`; los operadores usan
+  el [Panel Admin](../006-admin-panel/quickstart.md).
 - Una base de datos de tenant accesible para validar migraciones, trigger e historial.
 - Para la prueba de mapeo, un workflow n8n del tenant con la tabla de estados versionada.
 - Python 3.12 y `apps/admin-api/.venv`.

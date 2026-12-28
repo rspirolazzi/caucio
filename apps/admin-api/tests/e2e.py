@@ -11,6 +11,8 @@ from __future__ import annotations
 import asyncio
 import json
 import sys
+import uuid
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -40,10 +42,15 @@ async def _account(role: str, state: str) -> None:
 def _run_tasks_here() -> None:
     """There is no worker nor queue: what they would do runs in the server itself."""
     from admin_api.api.v1 import admin_channels, admin_licenses, admin_tenants, admin_webhooks
+    from admin_api.core.config import get_settings
     from admin_api.domain.licensing import LicenseStep
+    from admin_api.domain.provisioning import ProvisioningAttempt
+    from admin_api.domain.tenant import Tenant
+    from admin_api.integrations.factory import build_integration_stack
     from admin_api.integrations.protocols import IntegrationError
     from admin_api.services.channels import runner as channel_runner
     from admin_api.services.licensing import runner
+    from admin_api.services.licensing.resources import source_configs
     from admin_api.services.provisioning import orchestrator
     from admin_api.workers import channel_tasks, license_tasks
     from admin_api.workers import provisioning_tasks as work
@@ -119,9 +126,40 @@ def _run_tasks_here() -> None:
         running.add(task)
         task.add_done_callback(running.discard)
 
+    async def receive_orders(attempt_id: str) -> None:
+        """A tenant named "pedidos" has already received some on each channel."""
+        async with get_sessionmaker()() as session:
+            attempt = await session.get(ProvisioningAttempt, uuid.UUID(attempt_id))
+            tenant = await session.get(Tenant, attempt.tenant_id)
+            configs = await source_configs(session, tenant.id) if "pedidos" in tenant.name else []
+        state = build_integration_stack(get_settings()).state
+        now = datetime.now(UTC)
+        results = ["Success"] * 53 + ["Failure", "Discarded", "Retry"]
+        for config in configs:
+            channel = config.channel.value
+            for number, status in enumerate(results):
+                # The last one is of three days ago.
+                at = (now - timedelta(days=3 if status == "Success" and not number else 0,
+                                      minutes=60 - number)).isoformat()
+                event = {"id": f"evt-{channel}-{number}", "source_id": config.source_id}
+                state.convoy["events"].append({**event, "created_at": at})
+                state.convoy["event_deliveries"].append({
+                    "id": f"del-{channel}-{number}", "event_id": event["id"], "status": status,
+                    "endpoint_id": config.endpoint_id, "source_id": config.source_id,
+                    "num_trials": 5 if status == "Failure" else 1, "created_at": at,
+                    "updated_at": at, "last_error": "internal text ana@example.com",
+                })
+            state.medusa_order_alerts.append({
+                "id": f"alert-{channel}", "order_id": "order-1", "channel": channel,
+                "tenant_id": str(config.tenant_id), "external_order_id": f"{channel}-1001",
+                "event_id": f"evt-{channel}-1", "raw_status": "en_camino_al_local",
+                "canonical_status": "CREATED", "detected_at": now.isoformat(),
+            })
+
     async def provision(attempt_id: str) -> None:
         if await work._provision(attempt_id):
             await work._cleanup(attempt_id)
+        await receive_orders(attempt_id)
 
     admin_tenants.enqueue_provisioning_task = lambda attempt_id: start(provision, attempt_id)
     admin_tenants.enqueue_cleanup_task = lambda attempt_id: start(work._cleanup, attempt_id)

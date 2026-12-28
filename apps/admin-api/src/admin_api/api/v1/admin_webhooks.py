@@ -268,6 +268,8 @@ async def list_webhook_deliveries_endpoint(
     channel: Channel | None = None,
     status: Literal["received", "delivered", "failed", "discarded"] | None = None,
     event_id: str | None = None,
+    from_: datetime | None = Query(None, alias="from"),
+    to: datetime | None = None,
     cursor: str | None = None,
     limit: int = Query(50, ge=1, le=200),
 ) -> WebhookDeliveryList:
@@ -279,6 +281,8 @@ async def list_webhook_deliveries_endpoint(
             channel=channel,
             status=status,
             event_id=event_id,
+            start=from_,
+            end=to,
             limit=limit,
             cursor=cursor,
             stack=stack,

@@ -3,9 +3,9 @@
 Monorepo de la plataforma. La implementación actual cubre el **control plane de alta de tenants**
 (SPEC-001), la **ingesta de webhooks de pedidos** (SPEC-002), los **estados del pedido** (SPEC-003) y
 las **notificaciones** (SPEC-004), cuya bandeja en la aplicación espera Novu 3.22.0, y las **licencias y
-suspensión** de comercios (SPEC-008). El Panel Admin
-(SPEC-005) está en desarrollo: se puede entrar con segundo factor, dar de alta comercios, consultarlos,
-cambiarles el nombre, suspenderlos, reactivarlos, cambiarles el plan y manejar sus canales. Todavía no se manejan usuarios. El Panel Usuario (SPEC-006) no está implementado.
+suspensión** de comercios (SPEC-008). El **Panel Admin** (SPEC-005) permite a los operadores dar de alta
+comercios, consultarlos, suspenderlos, cambiarles el plan, y manejar sus canales y usuarios; también revisar la
+entrada de pedidos y la actividad. El Panel Usuario (SPEC-006) no está implementado.
 
 ## Componentes
 
@@ -13,10 +13,11 @@ cambiarles el nombre, suspenderlos, reactivarlos, cambiarles el plan y manejar s
   la base de plataforma; incluye source config, métricas, entregas y alertas de ingesta.
 - [`apps/medusa-tenant`](apps/medusa-tenant/README.md): imagen Medusa 2.x por tenant, migración de
   estados canónicos, ingesta interna de pedidos y endpoints internos de usuario/alertas.
+- [`apps/admin-panel`](apps/admin-panel/README.md): interfaz Next.js del Panel Admin.
 - `apps/tracking-page`: página pública donde el consumidor sigue su pedido y elige sus avisos.
 - [`automation/novu`](automation/novu): bootstrap de workflows y prueba previa de Novu.
 - [`infra/compose`](infra/compose/docker-compose.yml): PostgreSQL de plataforma y de tenants, Redis,
-  API y dos workers; el perfil `integrations` agrega Convoy, n8n, Novu, Keygate, Traefik, la página de seguimiento y sus bases. `admin-worker` es el
+  API y dos workers; el perfil `integrations` agrega Convoy, n8n, Novu, Keygate, Traefik, el Panel Admin, la página de seguimiento y sus bases. `admin-worker` es el
   único servicio con socket de Docker.
 - [`automation/n8n/templates`](automation/n8n/templates): registro versionado de plantillas de
   workflows por canal, con el pipeline de firma/normalización/Medusa.
@@ -28,6 +29,7 @@ cambiarles el nombre, suspenderlos, reactivarlos, cambiarles el plan y manejar s
   [`specs/004-order-notifications`](specs/004-order-notifications/spec.md): estados y notificaciones.
 - [`specs/005-license-suspension`](specs/005-license-suspension/spec.md): licencias, planes y suspensión
   (SPEC-008).
+- [`specs/006-admin-panel`](specs/006-admin-panel/spec.md): Panel Admin (SPEC-005).
 - [`docs`](docs/TECHNICAL_DOCUMENT.md): documento técnico y runbooks operativos.
 
 ## Puesta en marcha
@@ -48,7 +50,8 @@ docker compose --env-file apps/admin-api/.env \
   -f infra/compose/docker-compose.yml exec admin-fastapi alembic upgrade head
 ```
 
-La API queda en `http://localhost:8000`. La guía de validación completa del alta está en
+La API queda en `http://localhost:8000`. Para abrir el Panel Admin, ver su
+[runbook](docs/runbooks/admin-panel.md#puesta-en-marcha). La guía de validación completa del alta está en
 [`specs/001-tenant-provisioning/quickstart.md`](specs/001-tenant-provisioning/quickstart.md).
 
 Para levantar Convoy, n8n y Traefik del perfil de integración, cargar las variables

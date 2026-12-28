@@ -4,14 +4,14 @@ info:
   version: 0.1.0
   description: |
     Catálogo de estados del pedido por tenant para el Panel Admin (SPEC-005). Requiere un
-    operador con permiso platform_admin. La plataforma consulta y modifica el catálogo
+    operador con sesión; para modificar, con rol de administrador. La plataforma consulta y modifica el catálogo
     versionado que vive en el Medusa del tenant; no duplica las definiciones.
     El reemplazo de estados canónicos es por tenant, y los cambios de catálogo aplican
     solo a pedidos nuevos.
 servers:
   - url: /
 security:
-  - bearerAuth: []
+  - session: []
 tags:
   - name: OrderStates
     description: Catálogo versionado de estados del pedido
@@ -113,11 +113,11 @@ paths:
           $ref: '#/components/responses/ServiceUnavailable'
 components:
   securitySchemes:
-    bearerAuth:
-      type: http
-      scheme: bearer
-      bearerFormat: JWT
-      description: JWT de operador con permiso platform_admin.
+    session:
+      type: apiKey
+      in: cookie
+      name: __Host-caucio_admin_session
+      description: Sesión de un operador del Panel Admin (cookie), con rol de administrador para modificar. Ver specs/006-admin-panel/contracts/operator-access.md.
   parameters:
     TenantId:
       name: tenant_id

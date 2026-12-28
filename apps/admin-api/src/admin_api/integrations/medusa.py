@@ -9,6 +9,7 @@ from typing import Any
 import httpx
 
 from admin_api.core.config import Settings
+from admin_api.domain.provisioning import PanelUserRole
 from admin_api.integrations.protocols import (
     ContainerSpec,
     DockerRuntime,
@@ -19,6 +20,15 @@ from admin_api.integrations.protocols import (
     UserResult,
     UserSpec,
 )
+
+# What Medusa can answer to a change of its users that the operator has to know.
+PANEL_USER_REJECTIONS = {
+    "USER_ALREADY_EXISTS",
+    "MAX_USERS_REACHED",
+    "PANEL_USER_NOT_FOUND",
+    "STALE_DATA",
+    "TENANT_SUSPENDED",
+}
 
 
 class MedusaAdapter:
@@ -79,80 +89,32 @@ class MedusaAdapter:
         self, instance_ref: ExternalRef, ctx: ProvisioningContext, users: list[UserSpec]
     ) -> list[UserResult]:
         results: list[UserResult] = []
-        url = f"{self._base_url(instance_ref)}/internal/panel-users"
-        try:
-            async with httpx.AsyncClient(
-                timeout=20.0, headers=self._headers(instance_ref)
-            ) as client:
-                for user in users:
-                    response = await client.post(
-                        url,
-                        json={
-                            "email": str(user.email),
-                            "role": user.role.value,
-                            # Nobody receives it: the operator makes another one to give.
-                            "password": secrets.token_urlsafe(32),
-                            "must_change_password": True,
-                        },
-                    )
-                    if response.status_code >= 500:
-                        raise IntegrationError(
-                            "MEDUSA_USER_CREATION_FAILED",
-                            "Medusa could not create an initial user",
-                            transient=True,
-                        )
-                    if response.status_code not in {200, 201}:
-                        raise IntegrationError(
-                            "MEDUSA_USER_CREATION_FAILED",
-                            "Medusa rejected an initial user",
-                        )
-                    data = response.json()
-                    external_id = data.get("id")
-                    if not external_id:
-                        raise IntegrationError(
-                            "MEDUSA_USER_CREATION_FAILED",
-                            "Medusa did not return a user id",
-                        )
-                    results.append(
-                        UserResult(
-                            external_id=str(external_id),
-                            email=str(user.email),
-                            role=user.role,
-                        )
-                    )
-        except httpx.HTTPError as exc:
-            raise IntegrationError(
-                "MEDUSA_UNAVAILABLE", "Medusa is unreachable", transient=True
-            ) from exc
+        for user in users:
+            email = str(user.email).lower()
+            # Nobody receives it: the operator makes another one to give.
+            password = secrets.token_urlsafe(32)
+            try:
+                saved = await self.create_panel_user(instance_ref, email, user.role, password)
+            except IntegrationError as exc:
+                if exc.code != "USER_ALREADY_EXISTS":
+                    raise
+                # An attempt that was interrupted after creating it.
+                [user_id] = [
+                    item["id"]
+                    for item in await self.list_panel_users(instance_ref)
+                    if item["email"] == email and item["status"] != "revoked"
+                ]
+                saved = await self.set_temporary_password(instance_ref, user_id, password)
+            results.append(UserResult(external_id=str(saved["id"]), email=email, role=user.role))
         return results
 
-    async def delete_initial_users(
-        self, instance_ref: ExternalRef, users: list[UserResult | str]
-    ) -> None:
-        emails = {item if isinstance(item, str) else item.email for item in users}
-        try:
-            async with httpx.AsyncClient(
-                timeout=20.0, headers=self._headers(instance_ref)
-            ) as client:
-                for email in emails:
-                    response = await client.delete(
-                        f"{self._base_url(instance_ref)}/internal/panel-users/{email}"
-                    )
-                    if response.status_code not in {200, 204, 404}:
-                        if response.status_code >= 500:
-                            raise IntegrationError(
-                                "MEDUSA_USER_DELETE_FAILED",
-                                "Medusa could not delete an initial user",
-                                transient=True,
-                            )
-                        raise IntegrationError(
-                            "MEDUSA_USER_DELETE_FAILED",
-                            "Medusa rejected the initial user deletion",
-                        )
-        except httpx.HTTPError as exc:
-            raise IntegrationError(
-                "MEDUSA_UNAVAILABLE", "Medusa is unreachable", transient=True
-            ) from exc
+    async def delete_initial_users(self, instance_ref: ExternalRef, user_ids: list[str]) -> None:
+        for user_id in user_ids:
+            try:
+                await self.revoke_panel_user(instance_ref, user_id)
+            except IntegrationError as exc:
+                if exc.code != "PANEL_USER_NOT_FOUND":
+                    raise
 
     async def delete_instance(self, instance_ref: ExternalRef) -> None:
         await self.docker_runtime.remove_container(instance_ref.external_id)
@@ -196,6 +158,86 @@ class MedusaAdapter:
                 transient=True,
             )
         return users
+
+    async def _panel_user(
+        self,
+        method: str,
+        instance_ref: ExternalRef,
+        path: str,
+        internal_token: str | None,
+        **options: Any,
+    ) -> dict[str, Any]:
+        """A change of a user. The messages never carry the answer, which has contact data."""
+        response = await self._send(
+            method, instance_ref, f"/internal/panel-users{path}", internal_token, **options
+        )
+        if response.status_code == 204:
+            return {}
+        try:
+            data = response.json()
+        except ValueError:
+            data = None
+        if not isinstance(data, dict):
+            data = {}
+        if response.is_success and "status" in data:
+            return data
+        if data.get("code") in PANEL_USER_REJECTIONS:
+            raise IntegrationError(data["code"], "Medusa rejected the change of a panel user")
+        if response.status_code in {404, 405} or response.is_success:
+            # Older instances do not have the route, or their answer is another one.
+            raise IntegrationError("MEDUSA_OUTDATED", "Medusa cannot change the panel users")
+        raise IntegrationError(
+            "MEDUSA_UNAVAILABLE",
+            f"Medusa returned HTTP {response.status_code} to the change of a panel user",
+            transient=response.status_code >= 500,
+        )
+
+    async def create_panel_user(
+        self,
+        instance_ref: ExternalRef,
+        email: str,
+        role: PanelUserRole,
+        password: str,
+        *,
+        internal_token: str | None = None,
+    ) -> dict[str, Any]:
+        body = {"email": email, "role": role.value, "password": password}
+        return await self._panel_user("POST", instance_ref, "", internal_token, json=body)
+
+    async def change_panel_user_role(
+        self,
+        instance_ref: ExternalRef,
+        user_id: str,
+        role: PanelUserRole,
+        expected_role: PanelUserRole,
+        *,
+        internal_token: str | None = None,
+    ) -> dict[str, Any]:
+        body = {"role": role.value, "expected_role": expected_role.value}
+        return await self._panel_user(
+            "PATCH", instance_ref, f"/{user_id}", internal_token, json=body
+        )
+
+    async def revoke_panel_user(
+        self, instance_ref: ExternalRef, user_id: str, *, internal_token: str | None = None
+    ) -> None:
+        await self._panel_user("DELETE", instance_ref, f"/{user_id}", internal_token)
+
+    async def set_temporary_password(
+        self,
+        instance_ref: ExternalRef,
+        user_id: str,
+        password: str,
+        *,
+        internal_token: str | None = None,
+    ) -> dict[str, Any]:
+        return await self._panel_user(
+            "PUT",
+            instance_ref,
+            f"/{user_id}/temporary-password",
+            internal_token,
+            json={"password": password},
+        )
 
     async def set_merchant_name(
         self, instance_ref: ExternalRef, name: str, *, internal_token: str | None = None

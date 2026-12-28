@@ -217,19 +217,19 @@ contraseña temporal funciona y revocar un usuario sin afectar al resto.
 
 ### Pruebas de US6
 
-- [ ] T068 [P] [US6] Ampliar `apps/admin-api/tests/contract/test_medusa_panel_users.py` con el resto de Medusa: recuperar un correo revocado, máximo de 3, vencimiento a los 7 días, `change-password` con la misma respuesta en todos los rechazos y revocación repetible.
-- [ ] T069 [P] [US6] Crear `apps/admin-api/tests/integration/test_panel_user_concurrency.py` con PostgreSQL real: dos altas simultáneas con un solo lugar libre crean un solo usuario.
-- [ ] T070 [P] [US6] Ampliar `apps/admin-api/tests/integration/test_order_state_transitions.py` y `apps/admin-api/tests/integration/test_merchant_notifications.py`: `403 PASSWORD_CHANGE_REQUIRED` con contraseña temporal, revocado sin permisos ni avisos, y autoría anterior conservada.
-- [ ] T071 [P] [US6] Crear `apps/admin-api/tests/contract/test_tenant_users.py` con las operaciones de usuarios de API: contraseña mostrada una vez y ausente de registros y actividad, `409` con el comercio suspendido y `409 STALE_DATA` al cambiar un rol.
-- [ ] T072 [P] [US6] Crear `apps/admin-panel/e2e/tenant-users.spec.ts`: contraseña mostrada una vez, límite, aviso al revocar al único `admin` y revisión con axe.
+- [X] T068 [P] [US6] Ampliar `apps/admin-api/tests/contract/test_medusa_panel_users.py` con el resto de Medusa: recuperar un correo revocado, máximo de 3, vencimiento a los 7 días, `change-password` con la misma respuesta en todos los rechazos y revocación repetible.
+- [X] T069 [P] [US6] Crear `apps/admin-api/tests/integration/test_panel_user_concurrency.py` con PostgreSQL real: dos altas simultáneas con un solo lugar libre crean un solo usuario.
+- [X] T070 [P] [US6] Ampliar `apps/admin-api/tests/integration/test_order_state_transitions.py` y `apps/admin-api/tests/integration/test_merchant_notifications.py`: `403 PASSWORD_CHANGE_REQUIRED` con contraseña temporal, revocado sin permisos ni avisos, y autoría anterior conservada.
+- [X] T071 [P] [US6] Crear `apps/admin-api/tests/contract/test_tenant_users.py` con las operaciones de usuarios de API: contraseña mostrada una vez y ausente de registros y actividad, `409` con el comercio suspendido y `409 STALE_DATA` al cambiar un rol.
+- [X] T072 [P] [US6] Crear `apps/admin-panel/e2e/tenant-users.spec.ts`: contraseña mostrada una vez, límite, aviso al revocar al único `admin` y revisión con axe.
 
 ### Implementación de US6
 
-- [ ] T073 [US6] Completar `apps/medusa-tenant/src/lib/panel-users.ts` y las rutas de Medusa en `apps/medusa-tenant/src/api/internal/panel-users/`: crear, cambiar rol, revocar, contraseña temporal y cambio de contraseña. El límite de 3 se controla con un bloqueo de la transacción.
-- [ ] T074 [US6] Exigir `revoked_at` nulo y contraseña ya cambiada en `apps/medusa-tenant/src/lib/panel-actor.ts` y `apps/medusa-tenant/src/services/order-state-transitions.ts`, y `revoked_at` nulo en `apps/medusa-tenant/src/services/notifications/recipients.ts` y `apps/medusa-tenant/src/services/notifications/dispatcher.ts`.
-- [ ] T075 [P] [US6] Adaptar `apps/admin-api/src/admin_api/integrations/medusa.py`, `apps/admin-api/src/admin_api/integrations/protocols.py`, `apps/admin-api/src/admin_api/integrations/fakes.py` y la limpieza de `apps/admin-api/src/admin_api/services/provisioning/rollback.py`: el alta reemplaza la contraseña de los usuarios ya creados y la limpieza revoca por identificador.
-- [ ] T076 [US6] Completar `apps/admin-api/src/admin_api/services/tenants/users.py`, `apps/admin-api/src/admin_api/schemas/tenant_users.py` y `apps/admin-api/src/admin_api/api/v1/admin_tenant_users.py` con las operaciones de API.
-- [ ] T077 [US6] Agregar las acciones a `apps/admin-panel/src/app/(panel)/tenants/[id]/users/page.tsx`. La contraseña vive solo en la memoria de la pantalla y se avisa antes de cerrarla.
+- [X] T073 [US6] Completar `apps/medusa-tenant/src/lib/panel-users.ts` y las rutas de Medusa en `apps/medusa-tenant/src/api/internal/panel-users/`: crear, cambiar rol, revocar, contraseña temporal y cambio de contraseña. El límite de 3 se controla con un bloqueo de la transacción.
+- [X] T074 [US6] Exigir `revoked_at` nulo y contraseña ya cambiada en `apps/medusa-tenant/src/lib/panel-actor.ts` y `apps/medusa-tenant/src/services/order-state-transitions.ts`, y `revoked_at` nulo en `apps/medusa-tenant/src/services/notifications/recipients.ts` y `apps/medusa-tenant/src/services/notifications/dispatcher.ts`.
+- [X] T075 [P] [US6] Adaptar `apps/admin-api/src/admin_api/integrations/medusa.py`, `apps/admin-api/src/admin_api/integrations/protocols.py`, `apps/admin-api/src/admin_api/integrations/fakes.py` y la limpieza de `apps/admin-api/src/admin_api/services/provisioning/rollback.py`: el alta reemplaza la contraseña de los usuarios ya creados y la limpieza revoca por identificador.
+- [X] T076 [US6] Completar `apps/admin-api/src/admin_api/services/tenants/users.py`, `apps/admin-api/src/admin_api/schemas/tenant_users.py` y `apps/admin-api/src/admin_api/api/v1/admin_tenant_users.py` con las operaciones de API.
+- [X] T077 [US6] Agregar las acciones a `apps/admin-panel/src/app/(panel)/tenants/[id]/users/page.tsx`. La contraseña vive solo en la memoria de la pantalla y se avisa antes de cerrarla.
 
 **Checkpoint**: los accesos se entregan y se cortan desde el panel.
 
@@ -244,14 +244,14 @@ panel.
 
 ### Pruebas de US7
 
-- [ ] T078 [P] [US7] Ampliar `apps/admin-api/tests/contract/test_admin_webhook_reads.py`: fallidas y descartadas separadas, filtro por fecha en Convoy, `truncated`, y ningún dato de compradores.
-- [ ] T079 [P] [US7] Ampliar `apps/admin-api/tests/unit/test_ingestion_failure_notifications.py`: el aviso de fallos de SPEC-004 sigue contando los dos resultados.
-- [ ] T080 [P] [US7] Crear `apps/admin-panel/e2e/ingestion.spec.ts`: período, filtros, alertas, cantidades incompletas, Convoy caído sin ceros y revisión con axe.
+- [X] T078 [P] [US7] Ampliar `apps/admin-api/tests/contract/test_admin_webhook_reads.py`: fallidas y descartadas separadas, filtro por fecha en Convoy, `truncated`, y ningún dato de compradores.
+- [X] T079 [P] [US7] Ampliar `apps/admin-api/tests/unit/test_ingestion_failure_notifications.py`: el aviso de fallos de SPEC-004 sigue contando los dos resultados.
+- [X] T080 [P] [US7] Crear `apps/admin-panel/e2e/ingestion.spec.ts`: período, filtros, alertas, cantidades incompletas, Convoy caído sin ceros y revisión con axe.
 
 ### Implementación de US7
 
-- [ ] T081 [US7] Separar los resultados, filtrar por fecha e informar `truncated` en `apps/admin-api/src/admin_api/integrations/convoy_read.py` y `apps/admin-api/src/admin_api/services/ingestion/delivery_queries.py`, con sus campos en `apps/admin-api/src/admin_api/schemas/ingestion.py`, según D15.
-- [ ] T082 [US7] Crear `apps/admin-panel/src/app/(panel)/tenants/[id]/ingestion/page.tsx`, sin mostrar `last_error`.
+- [X] T081 [US7] Separar los resultados, filtrar por fecha e informar `truncated` en `apps/admin-api/src/admin_api/integrations/convoy_read.py` y `apps/admin-api/src/admin_api/services/ingestion/delivery_queries.py`, con sus campos en `apps/admin-api/src/admin_api/schemas/ingestion.py`, según D15.
+- [X] T082 [US7] Crear `apps/admin-panel/src/app/(panel)/tenants/[id]/ingestion/page.tsx`, sin mostrar `last_error`.
 
 **Checkpoint**: los problemas de ingesta se ven sin herramientas técnicas.
 
@@ -266,17 +266,17 @@ desactivar al último administrador.
 
 ### Pruebas de US8
 
-- [ ] T083 [P] [US8] Crear `apps/admin-api/tests/contract/test_admin_operators.py`: contraseña mostrada una vez, sesiones cerradas al cambiar rol, desactivar o restablecer, `409 STALE_DATA`, `409 OPERATOR_ALREADY_EXISTS` y `409 LAST_ADMIN` también sobre uno mismo.
-- [ ] T084 [P] [US8] Crear `apps/admin-api/tests/integration/test_last_admin.py` con PostgreSQL real: dos bajas simultáneas no dejan a la plataforma sin administradores.
-- [ ] T085 [P] [US8] Crear `apps/admin-api/tests/contract/test_admin_activity.py`: filtros por comercio, autor y fecha, páginas estables, estado actual de una operación `accepted` y "sin confirmar".
-- [ ] T086 [P] [US8] Crear `apps/admin-panel/e2e/operators.spec.ts`: alta, cambio de rol, último administrador, actividad con filtros y revisión con axe.
+- [X] T083 [P] [US8] Crear `apps/admin-api/tests/contract/test_admin_operators.py`: contraseña mostrada una vez, sesiones cerradas al cambiar rol, desactivar o restablecer, `409 STALE_DATA`, `409 OPERATOR_ALREADY_EXISTS` y `409 LAST_ADMIN` también sobre uno mismo.
+- [X] T084 [P] [US8] Crear `apps/admin-api/tests/integration/test_last_admin.py` con PostgreSQL real: dos bajas simultáneas no dejan a la plataforma sin administradores.
+- [X] T085 [P] [US8] Crear `apps/admin-api/tests/contract/test_admin_activity.py`: filtros por comercio, autor y fecha, páginas estables, estado actual de una operación `accepted` y "sin confirmar".
+- [X] T086 [P] [US8] Crear `apps/admin-panel/e2e/operators.spec.ts`: alta, cambio de rol, último administrador, actividad con filtros y revisión con axe.
 
 ### Implementación de US8
 
-- [ ] T087 [US8] Completar `apps/admin-api/src/admin_api/services/operators/accounts.py` con alta, rol, estado y control del último administrador, y crear `apps/admin-api/src/admin_api/api/v1/admin_operators.py`, registrado en `apps/admin-api/src/admin_api/main.py`.
-- [ ] T088 [P] [US8] Agregar la consulta a `apps/admin-api/src/admin_api/services/activity.py` y crear `apps/admin-api/src/admin_api/schemas/activity.py` y `apps/admin-api/src/admin_api/api/v1/admin_activity.py`, registrado en `apps/admin-api/src/admin_api/main.py`.
-- [ ] T089 [P] [US8] Crear `apps/admin-panel/src/app/(panel)/operators/page.tsx`.
-- [ ] T090 [P] [US8] Crear `apps/admin-panel/src/app/(panel)/activity/page.tsx`.
+- [X] T087 [US8] Completar `apps/admin-api/src/admin_api/services/operators/accounts.py` con alta, rol, estado y control del último administrador, y crear `apps/admin-api/src/admin_api/api/v1/admin_operators.py`, registrado en `apps/admin-api/src/admin_api/main.py`.
+- [X] T088 [P] [US8] Agregar la consulta a `apps/admin-api/src/admin_api/services/activity.py` y crear `apps/admin-api/src/admin_api/schemas/activity.py` y `apps/admin-api/src/admin_api/api/v1/admin_activity.py`, registrado en `apps/admin-api/src/admin_api/main.py`.
+- [X] T089 [P] [US8] Crear `apps/admin-panel/src/app/(panel)/operators/page.tsx`.
+- [X] T090 [P] [US8] Crear `apps/admin-panel/src/app/(panel)/activity/page.tsx`.
 
 **Checkpoint**: todas las historias funcionan por separado.
 
@@ -284,14 +284,14 @@ desactivar al último administrador.
 
 ## Fase 11: Polish y aspectos transversales
 
-- [ ] T091 [P] Agregar a `apps/admin-api/src/admin_api/core/metrics.py` ingresos, bloqueos y cambios de canal por resultado, sin correos ni comercios, y registrarlos desde los servicios correspondientes.
-- [ ] T092 [P] Completar `docs/runbooks/admin-panel.md`: puesta en marcha, primer administrador, recuperación, HTTPS, rotación de la clave de cifrado, cambios de canal incompletos, actualización de los contenedores Medusa y borrado de los secretos `initial_user_password:*`. Reemplazar en los demás archivos de `docs/runbooks/` los comandos que dependían del token.
-- [ ] T093 [P] Actualizar `docs/TECHNICAL_DOCUMENT.md`, `SPECS.md`, `README.md`, `apps/admin-api/README.md` y `apps/medusa-tenant/README.md`, y crear `apps/admin-panel/README.md`.
-- [ ] T094 [P] Actualizar los contratos y modelos de `specs/001-tenant-provisioning/`, `specs/002-webhook-ingestion/`, `specs/003-order-state-management/` y `specs/005-license-suspension/` con los cambios que lista `specs/006-admin-panel/plan.md`.
-- [ ] T095 Crear `apps/admin-api/tests/integration/test_tenant_listing_performance.py` con 500 comercios y PostgreSQL real: cada página en menos de 2 segundos en el 95 % de los casos (SC-002).
-- [ ] T096 Ejecutar la sección 1 de `specs/006-admin-panel/quickstart.md` completa y construir las imágenes de `infra/compose/docker-compose.yml`; las suites de las SPEC anteriores no deben perder cobertura.
-- [ ] T097 Auditar secretos en `apps/admin-api/src/admin_api/services/operators/`, `apps/admin-api/src/admin_api/services/activity.py`, `apps/admin-api/src/admin_api/services/tenants/users.py` y `apps/admin-panel/src/`: contraseñas, códigos y secretos no aparecen en registros, errores, actividad ni almacenamiento del navegador (SC-007).
-- [ ] T098 Ejecutar las secciones 2 a 8 de `specs/006-admin-panel/quickstart.md` con los servicios reales. Medir SC-001, SC-003 y SC-006, este último con al menos 20 cambios de canal y uno durante un alta. Registrar la evidencia en `docs/runbooks/admin-panel.md`.
+- [X] T091 [P] Agregar a `apps/admin-api/src/admin_api/core/metrics.py` ingresos, bloqueos y cambios de canal por resultado, sin correos ni comercios, y registrarlos desde los servicios correspondientes.
+- [X] T092 [P] Completar `docs/runbooks/admin-panel.md`: puesta en marcha, primer administrador, recuperación, HTTPS, rotación de la clave de cifrado, cambios de canal incompletos, actualización de los contenedores Medusa y borrado de los secretos `initial_user_password:*`. Reemplazar en los demás archivos de `docs/runbooks/` los comandos que dependían del token.
+- [X] T093 [P] Actualizar `docs/TECHNICAL_DOCUMENT.md`, `SPECS.md`, `README.md`, `apps/admin-api/README.md` y `apps/medusa-tenant/README.md`, y crear `apps/admin-panel/README.md`.
+- [X] T094 [P] Actualizar los contratos y modelos de `specs/001-tenant-provisioning/`, `specs/002-webhook-ingestion/`, `specs/003-order-state-management/` y `specs/005-license-suspension/` con los cambios que lista `specs/006-admin-panel/plan.md`.
+- [X] T095 Crear `apps/admin-api/tests/integration/test_tenant_listing_performance.py` con 500 comercios y PostgreSQL real: cada página en menos de 2 segundos en el 95 % de los casos (SC-002).
+- [X] T096 Ejecutar la sección 1 de `specs/006-admin-panel/quickstart.md` completa y construir las imágenes de `infra/compose/docker-compose.yml`; las suites de las SPEC anteriores no deben perder cobertura.
+- [X] T097 Auditar secretos en `apps/admin-api/src/admin_api/services/operators/`, `apps/admin-api/src/admin_api/services/activity.py`, `apps/admin-api/src/admin_api/services/tenants/users.py` y `apps/admin-panel/src/`: contraseñas, códigos y secretos no aparecen en registros, errores, actividad ni almacenamiento del navegador (SC-007).
+- [X] T098 Ejecutar las secciones 2 a 8 de `specs/006-admin-panel/quickstart.md` con los servicios reales. Medir SC-001, SC-003 y SC-006, este último con al menos 20 cambios de canal y uno durante un alta. Registrar la evidencia en `docs/runbooks/admin-panel.md`.
 
 ---
 

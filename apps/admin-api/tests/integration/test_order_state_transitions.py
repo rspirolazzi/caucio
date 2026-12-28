@@ -2,7 +2,10 @@ from __future__ import annotations
 
 import json
 
-from tests.node_helpers import ROOT, run_node_json
+import pytest
+
+from tests.node_helpers import ROOT, run_medusa, run_node_json
+from tests.tenant_db import tenant_database
 
 TRANSITIONS = ROOT / "apps" / "medusa-tenant" / "src" / "services" / "order-state-transitions.ts"
 
@@ -146,3 +149,39 @@ console.log(JSON.stringify({{ median: samples[10], p95: samples[18], max: sample
     result = run_node_json(script, extra_args=["--experimental-strip-types"])
     assert result["p95"] < 2000.0
     assert result["max"] < 2000.0
+
+
+@pytest.mark.integration
+async def test_who_can_change_an_order(postgres_container) -> None:
+    """A revoked user keeps the authorship of what it did before."""
+    async with tenant_database(postgres_container) as (connection, url):
+        users = {
+            name: str(await connection.fetchval(
+                "INSERT INTO panel_user (email, role, password_hash, must_change_password)"
+                " VALUES ($1, 'write', 'x', $2) RETURNING id", f"{name}@x.test", name == "new",
+            ))
+            for name in ("ana", "new")
+        }
+        script = f"""
+const {{ resolveActorRole }} = await load("services/order-state-transitions.ts");
+const pool = database({json.dumps(url)});
+const out = [];
+for (const id of {json.dumps([users["ana"], "ANA@x.test", users["new"], "new@x.test"])}) {{
+  try {{ out.push(await resolveActorRole(pool, {{ type: "user", id }})); }}
+  catch (error) {{ out.push([error.status, error.code]); }}
+}}
+emit(out);"""
+        assert run_medusa(script) == ["write", "write"] + [[403, "PASSWORD_CHANGE_REQUIRED"]] * 2
+        await connection.execute(
+            "INSERT INTO order_status_history"
+            " (order_id, to_status, changed_by, changed_by_type, channel, catalog_version)"
+            " VALUES ('old', 'READY', $1, 'user', 'panel', 1)", users["ana"],
+        )
+        await connection.execute("UPDATE panel_user SET revoked_at = now()")
+        assert run_medusa(script) == [[403, "FORBIDDEN"]] * 4
+        author = await connection.fetchval(
+            "SELECT person.email FROM order_status_history history"
+            " JOIN panel_user person ON person.id::text = history.changed_by"
+            " WHERE history.order_id = 'old' AND history.changed_by_type = 'user'"
+        )
+        assert author == "ana@x.test"

@@ -4,10 +4,10 @@ info:
   version: 1.0.0
   description: |
     API administrativa del control plane para el alta y el provisioning de tenants.
-    Las rutas, campos, estados y códigos de error están en inglés. El operador debe
-    presentar un JWT con el permiso `platform_admin`. Las operaciones que crean un
-    intento requieren el header `Idempotency-Key`.
-    La actualización y la baja definitiva de tenants no forman parte de este contrato.
+    Las rutas, campos, estados y códigos de error están en inglés. El operador entra
+    con la sesión del Panel Admin. Las operaciones que crean un intento requieren el header
+    `Idempotency-Key`. El listado, el cambio de nombre, los usuarios y los canales están en el
+    contrato de specs/006-admin-panel. La baja definitiva no forma parte de ninguno.
 servers:
   - url: /
     description: Mismo origen que el control plane
@@ -194,11 +194,11 @@ paths:
                 $ref: '#/components/schemas/Problem'
 components:
   securitySchemes:
-    bearerAuth:
-      type: http
-      scheme: bearer
-      bearerFormat: JWT
-      description: JWT de operador con permiso `platform_admin`.
+    session:
+      type: apiKey
+      in: cookie
+      name: __Host-caucio_admin_session
+      description: Sesión de un operador del Panel Admin (cookie), con rol de administrador para modificar. Ver specs/006-admin-panel/contracts/operator-access.md.
   parameters:
     TenantId:
       name: tenant_id
@@ -611,4 +611,4 @@ components:
         message:
           type: string
 security:
-  - bearerAuth: []
+  - session: []

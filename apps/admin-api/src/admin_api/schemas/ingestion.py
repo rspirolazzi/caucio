@@ -53,8 +53,10 @@ class WebhookMetric(BaseModel):
     received: int
     delivered: int
     failed: int
+    discarded: int = Field(description="Accepted while the channel was not receiving orders.")
     retried: int
     last_error: str | None = None
+    truncated: bool = Field(description="Only the newest were counted, and there are more.")
 
 
 class WebhookMetricsResponse(BaseModel):
@@ -80,6 +82,7 @@ class WebhookDelivery(BaseModel):
 class WebhookDeliveryList(BaseModel):
     items: list[WebhookDelivery]
     next_cursor: str | None = None
+    truncated: bool = Field(description="There are older ones that are not in any page.")
 
 
 class IngestionAlert(BaseModel):

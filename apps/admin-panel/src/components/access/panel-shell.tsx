@@ -17,6 +17,8 @@ import { LoginForm } from "./login-form";
 const SECTIONS: { href: string; label: MessageKey }[] = [
   { href: "/", label: "nav.home" },
   { href: "/tenants", label: "nav.tenants" },
+  { href: "/operators", label: "operators.title" },
+  { href: "/activity", label: "activity.title" },
 ];
 
 function Navigation() {

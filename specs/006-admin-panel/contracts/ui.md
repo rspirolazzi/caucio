@@ -44,6 +44,10 @@
 12. **Teclado**: todo se opera con teclado, el foco es visible y los diálogos lo retienen y lo devuelven.
 13. **Textos**: en `src/i18n/es-AR.json`. Una prueba verifica que cada código de error de la API tenga el suyo.
 
+14. **Cuenta propia**: cambiarse el rol o desactivarse avisa que la sesión se cierra y lleva al ingreso.
+    Restablecer el acceso propio no se ofrece. Las acciones sobre el único administrador activo tampoco, y se
+    explica por qué.
+
 ## Seguridad de la página
 
 `Content-Security-Policy` con un valor único por respuesta para los scripts, `connect-src 'self'` y

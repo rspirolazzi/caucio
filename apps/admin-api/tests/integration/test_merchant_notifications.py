@@ -28,7 +28,8 @@ class Merchants(Tenant):
     async def add_users(self) -> dict[str, str]:
         self.users = {
             role: str(await self.connection.fetchval(
-                "INSERT INTO panel_user (email, role, password_hash) VALUES ($1, $2, 'x')"
+                "INSERT INTO panel_user (email, role, password_hash, must_change_password)"
+                " VALUES ($1, $2, 'x', false)"
                 " RETURNING id", f"{role}@shop.example", role,
             ))
             for role in ("admin", "write", "read")
@@ -148,6 +149,35 @@ async def test_the_role_is_checked_before_each_attempt(tenant, gateway) -> None:
         ("failed", "RECIPIENT_REVOKED")
     ] * 2
     assert gateway.deliveries == []
+
+
+async def test_a_revoked_user_gets_no_notices_and_has_no_permissions(tenant, gateway) -> None:
+    await tenant.turn_on_email("write")
+    await tenant.order("o1")
+    tenant.run(CANCEL, gateway_url=GATEWAY_DOWN)
+    await tenant.connection.execute("UPDATE panel_user SET revoked_at = now() WHERE role = 'write'")
+    await tenant.advance(10)
+    tenant.run("await dispatch(); emit(1);")
+    merchants = [row for row in await tenant.rows() if row["recipient_type"] == "merchant"]
+    revoked = [row for row in merchants if row["recipient_id"] == tenant.users["write"]]
+    assert revoked and {(row["status"], row["reason"]) for row in revoked} == {
+        ("failed", "RECIPIENT_REVOKED")
+    }
+    # What happens later is not even prepared for that person.
+    tenant.call("ingestion-failures", {"body": FAILURE})
+    tenant.run("await wakeDispatcher(pool); await dispatch(); emit(1);")
+    assert {item["recipient"]["id"] for item in gateway.deliveries} == {tenant.users["admin"]}
+    [(status, body)] = tenant.call("me/preferences", {"method": "GET", "actor": "write"})
+    assert (status, body["code"]) == (403, "FORBIDDEN")
+
+
+async def test_a_temporary_password_has_to_be_changed_first(tenant) -> None:
+    await tenant.connection.execute("UPDATE panel_user SET must_change_password = true")
+    for method, body in (("GET", None), ("PUT", {"email_enabled": True})):
+        [(status, answer)] = tenant.call(
+            "me/preferences", {"method": method, "actor": "admin", "body": body}
+        )
+        assert (status, answer["code"]) == (403, "PASSWORD_CHANGE_REQUIRED")
 
 
 async def test_failures_are_grouped_and_have_no_data_of_the_buyer(tenant, gateway) -> None:

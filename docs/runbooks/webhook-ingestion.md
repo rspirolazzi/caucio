@@ -40,11 +40,13 @@ Canal (firma) ──POST──> https://webhooks.{dominio}/webhooks/{slug}/{cana
    primera vez) y agrega, por canal: source HTTP, endpoint con URL de n8n, subscription y workflow de
    n8n, más una `ChannelSourceConfig` en `pending_credentials`. La credencial de n8n es una por tenant.
    Los nombres empiezan con el slug del tenant.
-4. Configurar el HMAC real del canal:
+4. Cargar el secreto real del canal en la pestaña **Canales** del [Panel Admin](admin-panel.md#canales). La API
+   equivalente usa la sesión de un operador administrador; el token fijo vale solo con `APP_ENV=local`:
 
 ```http
 PUT /admin/tenants/{tenant_id}/channels/{channel}/source-config
-Authorization: Bearer <DEV_BEARER_TOKEN, solo en desarrollo>
+Cookie: <sesión del operador>
+Origin: <ADMIN_PANEL_BASE_URL>
 Content-Type: application/json
 
 {"hmac_secret": "<secreto-entregado-por-el-canal>"}
@@ -102,11 +104,15 @@ idempotente: repetir el `PUT` reemplaza el valor, actualiza Convoy y borra el se
 Endpoints administrativos:
 
 - `GET /admin/tenants/{tenant_id}/webhook-metrics?channel=&from=&to=`: `received`, `delivered`,
-  `failed`, `retried` y `last_error` por canal, agregados desde Convoy.
-- `GET /admin/tenants/{tenant_id}/webhook-deliveries?channel=&status=&event_id=&cursor=&limit=`:
-  entregas normalizadas desde Convoy.
+  `failed`, `discarded`, `retried` y `last_error` por canal, agregados desde Convoy. Cuenta lo recibido en el
+  período, aunque se haya entregado después, y sin los repetidos. `truncated` indica que solo se leyeron los 1000
+  más recientes de ese canal.
+- `GET /admin/tenants/{tenant_id}/webhook-deliveries?channel=&status=&event_id=&from=&to=&cursor=&limit=`:
+  entregas normalizadas desde Convoy, las más recientes primero.
 - `GET /admin/tenants/{tenant_id}/ingestion-alerts?channel=&resolved=&cursor=&limit=`: alertas de
   mapeo faltante leídas del Medusa del tenant.
+
+Sin fechas, Convoy v26.11.1 solo devuelve los últimos siete días. La plataforma siempre las envía.
 
 Los logs estructurados de la ingesta incluyen `tenant_id`, `channel`, `event_id`, `attempt` y
 `correlation_id` cuando existe, y redactan tokens, HMAC, payloads completos con PII y secretos. No se

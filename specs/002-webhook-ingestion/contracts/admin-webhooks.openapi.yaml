@@ -4,12 +4,12 @@ info:
   version: 0.1.0
   description: |
     Lecturas administrativas de ingesta y configuración de la verificación de fuentes.
-    Complementa el contrato de SPEC-001. Requiere un operador con permiso platform_admin.
-    El Panel Admin (SPEC-005) consume estos endpoints; su UI no forma parte de esta entrega.
+    Complementa el contrato de SPEC-001. Requiere la sesión de un operador;
+    para modificar, con rol de administrador. El Panel Admin (SPEC-005) consume estos endpoints.
 servers:
   - url: /
 security:
-  - bearerAuth: []
+  - session: []
 tags:
   - name: Webhooks
     description: Métricas, entregas y alertas de ingesta
@@ -193,6 +193,20 @@ paths:
           required: false
           schema:
             type: string
+        - name: from
+          in: query
+          required: false
+          description: Recibidas desde esta fecha en ISO 8601; si falta, no hay límite.
+          schema:
+            type: string
+            format: date-time
+        - name: to
+          in: query
+          required: false
+          description: Recibidas hasta esta fecha en ISO 8601; si falta, se usa el momento actual.
+          schema:
+            type: string
+            format: date-time
         - $ref: '#/components/parameters/Cursor'
         - $ref: '#/components/parameters/Limit'
       responses:
@@ -250,11 +264,11 @@ paths:
           $ref: '#/components/responses/ServiceUnavailable'
 components:
   securitySchemes:
-    bearerAuth:
-      type: http
-      scheme: bearer
-      bearerFormat: JWT
-      description: JWT de operador con permiso platform_admin.
+    session:
+      type: apiKey
+      in: cookie
+      name: __Host-caucio_admin_session
+      description: Sesión de un operador del Panel Admin (cookie), con rol de administrador para modificar. Ver specs/006-admin-panel/contracts/operator-access.md.
   parameters:
     TenantId:
       name: tenant_id
@@ -298,7 +312,7 @@ components:
           schema:
             $ref: '#/components/schemas/Problem'
     Forbidden:
-      description: El operador no tiene permiso platform_admin
+      description: El rol del operador no permite esta acción
       content:
         application/problem+json:
           schema:
@@ -421,7 +435,7 @@ components:
           description: Secreto HMAC del canal; se guarda en el gestor de secretos.
     WebhookMetric:
       type: object
-      required: [channel, received, delivered, failed, retried]
+      required: [channel, received, delivered, failed, discarded, retried, truncated]
       properties:
         channel:
           $ref: '#/components/schemas/Channel'
@@ -434,6 +448,13 @@ components:
         failed:
           type: integer
           minimum: 0
+        discarded:
+          description: Aceptados mientras la entrada del canal estaba detenida.
+          type: integer
+          minimum: 0
+        truncated:
+          description: Solo se contaron los más recientes.
+          type: boolean
         retried:
           type: integer
           minimum: 0
@@ -484,8 +505,11 @@ components:
           nullable: true
     WebhookDeliveryList:
       type: object
-      required: [items]
+      required: [items, truncated]
       properties:
+        truncated:
+          description: Hay entregas más antiguas que no están en ninguna página.
+          type: boolean
         items:
           type: array
           items:

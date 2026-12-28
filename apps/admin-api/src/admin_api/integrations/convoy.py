@@ -10,6 +10,7 @@ from admin_api.integrations.protocols import (
     HealthResult,
     IntegrationError,
     ProvisioningContext,
+    RecordList,
 )
 from admin_api.services.ingestion.channel_profiles import ChannelSourceProfile
 
@@ -289,12 +290,16 @@ class ConvoyAdapter(HttpAdapter):
                     continue
                 self._require_success(response, ok=(200, 201, 202, 204))
 
-    async def list_events(self, project_id: str, *, source_id: str) -> list[dict[str, Any]]:
-        return await self._list(f"/api/v1/projects/{project_id}/events", {"sourceId": source_id})
+    async def list_events(
+        self, project_id: str, *, source_id: str, params: dict[str, Any] | None = None
+    ) -> RecordList:
+        return await self._list(
+            f"/api/v1/projects/{project_id}/events", {**(params or {}), "sourceId": source_id}
+        )
 
     async def list_event_deliveries(
         self, project_id: str, *, endpoint_id: str, params: dict[str, Any] | None = None
-    ) -> list[dict[str, Any]]:
+    ) -> RecordList:
         """Convoy does not filter deliveries by source. Each channel has its own endpoint."""
         return await self._list(
             f"/api/v1/projects/{project_id}/eventdeliveries",
@@ -303,10 +308,10 @@ class ConvoyAdapter(HttpAdapter):
 
     async def _list(
         self, path: str, params: dict[str, Any] | None, *, max_pages: int | None = MAX_PAGES
-    ) -> list[dict[str, Any]]:
+    ) -> RecordList:
         """The newest records first."""
         query = {"perPage": PAGE_SIZE, "direction": "next", **(params or {})}
-        records: list[dict[str, Any]] = []
+        records = RecordList()
         for number in itertools.count(1):
             response = await self._request("GET", path, params=query)
             self._require_success(response)
@@ -316,7 +321,10 @@ class ConvoyAdapter(HttpAdapter):
             records += [_record(item) for item in self._items(page.get("content") or payload)]
             pagination = page.get("pagination") or {}
             cursor = pagination.get("next_page_cursor")
-            if not pagination.get("has_next_page") or not cursor or number == max_pages:
+            if not pagination.get("has_next_page") or not cursor:
+                break
+            if number == max_pages:
+                records.truncated = True
                 break
             query["next_page_cursor"] = cursor
         return records

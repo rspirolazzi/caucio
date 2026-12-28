@@ -368,6 +368,8 @@ Resuelta en SPEC-004 y SPEC-008: con el tenant suspendido no sale ningún aviso.
 
 **Prioridad:** P0
 **Dependencias:** SPEC-001 (provisioning), SPEC-008 (licencias)
+**Estado:** Implementada en `specs/006-admin-panel`. La pantalla para que el comerciante cambie su contraseña llega
+con SPEC-006.
 
 ### Contexto
 Panel interno del operador para gestionar tenants, fuentes, workflows,
@@ -403,7 +405,7 @@ ejecute la secuencia de baja controlada.
 **Criterios de aceptación:**
 - AC-005.6: El botón "Suspender" ejecuta: Keygate suspende licencia → se retiran las rutas del
   tenant → Convoy pausa sus endpoints → n8n desactiva sus workflows → acceso bloqueado en Panel
-  Usuario y Medusa Admin. La API ya existe (SPEC-008); falta el botón.
+  Usuario y Medusa Admin.
 - AC-005.7: El tenant queda en `suspended`; no se borran datos.
 - AC-005.8: Existe un botón "Reactivar" que revierte la secuencia sin
   re-provisionar.
@@ -776,9 +778,6 @@ en tiempo real cuando el dato lo permite.
 | SPEC-004 | ¿Novu por API o SDK? | Integración |
 | SPEC-004 | ¿Credenciales en Novu o en gestor propio? | Seguridad |
 | SPEC-004 | ¿Cuenta del consumidor final o link mágico? | UX |
-| SPEC-005 | ¿Auth propia del Panel Admin o compartida? | Seguridad |
-| SPEC-005 | ¿Roles de operadores? | RBAC |
-| SPEC-005 | ¿Paginación/filtros desde MVP? | UX |
 | SPEC-006 | ¿API BFF en FastAPI o Medusa directo? | Arquitectura frontend |
 | SPEC-006 | ¿Método de login? | Autenticación |
 | SPEC-006 | ¿Funciona offline? | UX |

@@ -1170,6 +1170,7 @@ paths:
           format: date-time
       - name: to
         in: query
+        description: Sin incluir ese instante.
         required: false
         schema:
           type: string
@@ -1629,7 +1630,8 @@ components:
         operation_status:
           type: string
           nullable: true
-          description: Estado actual de la operación, si el resultado es `accepted`.
+          description: >-
+            Estado actual de la operación que dejó en curso. También en un alta, que responde `201`.
         error_code:
           type: string
           nullable: true

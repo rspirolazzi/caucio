@@ -2,7 +2,7 @@
 
 API FastAPI y worker Celery para el alta de tenants de la Plataforma Omnicanal. El servicio crea el
 tenant, encola un intento, provisiona los recursos de la plataforma y expone el estado, el historial
-y el reintento. La UI del Panel Admin (SPEC-005) consumirá esta API; no forma parte de este proyecto.
+y el reintento. Es también la API del Panel Admin, cuya interfaz está en [`apps/admin-panel`](../admin-panel/README.md).
 
 ## Estructura
 
@@ -93,7 +93,7 @@ escritor de Traefik. `POST .../disable` solicita el retiro de la ruta y `POST ..
 republicación. Las lecturas administrativas están en:
 
 - `GET /admin/tenants/{tenant_id}/webhook-metrics?channel=&from=&to=`
-- `GET /admin/tenants/{tenant_id}/webhook-deliveries?channel=&status=&event_id=&limit=`
+- `GET /admin/tenants/{tenant_id}/webhook-deliveries?channel=&status=&event_id=&from=&to=&cursor=&limit=`
 - `GET /admin/tenants/{tenant_id}/ingestion-alerts?channel=&resolved=&limit=`
 
 Los conteos y entregas se leen del proyecto compartido de Convoy, filtrados por el source y el endpoint
@@ -113,6 +113,15 @@ Los canales de un comercio que ya opera se cambian con estas operaciones. Las re
 | `GET /channels/{channel}/removal-impact` | Entregas pendientes que se perderían al quitarlo |
 
 `services/channels/` los acepta y los ejecuta, y `workers/channel_tasks.py` los atiende en la cola `licensing`.
+
+Los usuarios de un comercio viven en su Medusa, y `services/tenants/users.py` los cambia ahí en la misma solicitud.
+La contraseña temporal sale una sola vez en la respuesta: no se guarda ni se registra.
+
+| Operación, bajo `/admin/tenants/{tenant_id}/users` | Uso |
+|---|---|
+| `GET`, `POST` | Listar, y crear con contraseña temporal |
+| `PATCH /{user_id}`, `DELETE /{user_id}` | Cambiar el rol y revocar |
+| `POST /{user_id}/temporary-password` | Reemplazar la contraseña |
 
 ### Stack local con Convoy, n8n y Traefik
 
@@ -152,12 +161,13 @@ consulta. Con `APP_ENV=local` y `AUTH_MODE=dev` se acepta también `Authorizatio
 Las consultas del panel están en [`specs/006-admin-panel/contracts`](../../specs/006-admin-panel/contracts/):
 `GET /admin/tenants` (búsqueda, filtros y páginas), `GET /admin/plans`, `GET /admin/tenants/{tenant_id}/users` y
 `POST /admin/tenants/{tenant_id}/health-checks`, que no modifica el comercio y admite el rol de lectura.
-`PATCH /admin/tenants/{tenant_id}` cambia el nombre visible, primero en Medusa.
+`PATCH /admin/tenants/{tenant_id}` cambia el nombre visible, primero en Medusa. `/admin/operators` administra a
+los operadores y `GET /admin/activity` consulta lo que hicieron.
 
 El contrato de referencia está en
 [`specs/001-tenant-provisioning/contracts/admin-api.openapi.yaml`](../../specs/001-tenant-provisioning/contracts/admin-api.openapi.yaml).
 Las operaciones de creación y reintento de provisioning requieren `Idempotency-Key`; la
-actualización y la baja definitiva de tenants quedan fuera de este alcance.
+baja definitiva de tenants queda fuera de este alcance.
 
 ## Pruebas
 
@@ -204,7 +214,7 @@ ejecute la actualización en el worker; el socket de Docker sigue estando solo e
 - Los logs estructurados redactan claves sensibles.
 - El contenedor de la API no monta el socket de Docker.
 - Los `.env` y `.venv` están ignorados; los contenedores no copian el `.venv`.
-- La entrega de contraseñas temporales a usuarios iniciales corresponde al Panel Admin (SPEC-005).
+- Las contraseñas temporales de los usuarios iniciales se generan con las operaciones de usuarios del comercio.
 
 ## Gestión de estados del pedido (SPEC-003)
 
@@ -260,6 +270,8 @@ La operación está en [`docs/runbooks/notifications.md`](../../docs/runbooks/no
 - `services/licensing/`: límites, operaciones, ejecución por pasos, cambio de plan y auditoría.
 - `workers/license_tasks.py`: cola `licensing`, atendida por `admin-license-worker`. `admin-worker` agenda
   cada minuto la recuperación de operaciones abandonadas.
+- `python -m admin_api.scripts.delete_initial_passwords` borra las contraseñas iniciales que guardaban las versiones
+  anteriores.
 - `python -m admin_api.scripts.operators create-admin --email <correo>` crea el primer operador del Panel Admin, y
   `reset-access` recupera a uno que perdió su acceso.
 - `python -m admin_api.scripts.bootstrap_keygate_plans` crea en Keygate los planes que falten.

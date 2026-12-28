@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from admin_api.core.config import Settings
 from admin_api.core.logging import get_logger
+from admin_api.core.metrics import CHANNEL_CHANGE_DURATION
 from admin_api.db.base import utcnow
 from admin_api.domain.channel_changes import (
     ChannelChange,
@@ -203,6 +204,10 @@ async def run_change(
             change.status = ChannelChangeStatus.SUCCEEDED
             change.finished_at = utcnow()
         await session.commit()
+        duration = time.monotonic() - started
+        CHANNEL_CHANGE_DURATION.labels(
+            action=action.value, outcome=change.status.value
+        ).observe(duration)
         logger.info(
             "channel_change_finished",
             change_id=str(change_id),
@@ -210,6 +215,6 @@ async def run_change(
             channel=channel.value,
             action=action.value,
             status=change.status.value,
-            duration_seconds=round(time.monotonic() - started, 3),
+            duration_seconds=round(duration, 3),
         )
         return change.status

@@ -46,6 +46,8 @@ export async function fillLogin(page: Page, account: Account, code = "") {
 }
 
 export async function expectAccessible(page: Page) {
+  // Next takes the title away for an instant while it changes the address.
+  await expect(page).toHaveTitle(/./);
   const { violations } = await new AxeBuilder({ page }).analyze();
   expect(violations.map(({ id, nodes }) => [id, nodes.map((node) => node.html)])).toEqual([]);
 }
