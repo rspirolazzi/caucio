@@ -15,7 +15,7 @@ prueba; los perfiles reales de los seis canales se incorporan con SPEC-007.
 
 - Linux con Docker Engine y Docker Compose.
 - El stack de plataforma con `admin-api`, PostgreSQL de plataforma, PostgreSQL de tenants y Redis.
-- Las dependencias globales de ingesta: Convoy, n8n con proyectos y Traefik con file provider
+- Las dependencias globales de ingesta: Convoy, n8n y Traefik con file provider
   (para el alias público), o el perfil local de integración definido en el plan de tareas.
 - La imagen `medusa-tenant:local` construida.
 - Python 3.12 y `apps/admin-api/.venv` para ejecutar las pruebas del proyecto Python.
@@ -329,7 +329,7 @@ flujo. Enviar un evento al segundo tenant. Resultado esperado:
 - el pedido se crea en la base del segundo tenant, no en la del primero;
 - el primer tenant no ve ni modifica el pedido del segundo;
 - un evento del segundo no llega al workflow del primero;
-- el `owner_id` y el proyecto de Convoy se mantienen separados.
+- el `owner_id`, el source y el endpoint de Convoy son distintos, aunque comparten el proyecto.
 
 ## 9. Pruebas automatizadas
 

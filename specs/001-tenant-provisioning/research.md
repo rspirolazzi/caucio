@@ -138,6 +138,11 @@ obligatorio en el primer acceso.
 
 ### D6 — Recursos de Convoy y n8n
 
+> **Revisada el 2026-12-24** (Constitución 2.0.0): todos los tenants comparten un proyecto de Convoy y la
+> instancia de n8n, sin proyectos. Motivo: Convoy sin licencia admite 2 proyectos y n8n Community ninguno.
+> Cada tenant conserva source, endpoint, subscription, workflow, credencial y secretos propios. Lo que
+> sigue es la decisión original.
+
 **Decisión**: para cada canal seleccionado se crea o reutiliza un source, un endpoint del tenant y
 una subscription en Convoy con `owner_id = tenant_id`; en n8n se crea o reutiliza un proyecto del
 tenant y se clonan los workflows plantilla del registro
@@ -286,7 +291,7 @@ locales.
 | Riesgo | Mitigación |
 |---|---|
 | El worker con socket de Docker tiene privilegios altos. | Solo el worker monta el socket; la API no lo ve. Se documenta como riesgo operativo y se recomienda un proxy de socket o un agente de runtime en una etapa posterior. |
-| La edición instalada de n8n no expone proyectos. | El adaptador verifica la capacidad y falla el paso con un código claro; no se degrada a etiquetas. |
+| Los tenants comparten el proyecto de Convoy y la instancia de n8n. | Toda lectura filtra por el source o endpoint del tenant y toda baja borra por nombre exacto; hay pruebas de ambos. |
 | Las APIs de Keygate, Convoy, n8n o Medusa cambian entre versiones. | Adaptadores con interfaz estable, versiones fijadas y pruebas de contrato; el paso falla ante respuestas incompatibles. |
 | El modo de despliegue no soporta Docker secrets. | El contrato `SecretStore` abstrae el mecanismo; local usa `.env` y producción debe habilitar Docker secrets. Se valida en el arranque del worker. |
 | La entrega de contraseñas temporales no tiene un canal definido. | Se guardan como secretos referenciados y la entrega se delega al Panel Admin (SPEC-005). No se exponen en logs ni en la API de provisioning. |

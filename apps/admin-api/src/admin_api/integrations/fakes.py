@@ -8,12 +8,16 @@ from typing import Any
 
 from admin_api.domain.channels import Channel
 from admin_api.domain.provisioning import PanelUserRole
+from admin_api.integrations.n8n import credential_name, workflow_name
+from admin_api.integrations.novu import NovuOutcome, NovuTrigger, SavedIntegration
 from admin_api.integrations.protocols import (
     ContainerSpec,
     ExternalRef,
     HealthResult,
     IntegrationError,
     LicenseResult,
+    LicenseState,
+    PlanInfo,
     ProvisioningContext,
     SecretRef,
     UserResult,
@@ -24,17 +28,37 @@ from admin_api.integrations.protocols import (
 async def _maybe_fail(state: FakeState, failure_step: str, step: str) -> None:
     if state.latency_seconds:
         await asyncio.sleep(state.latency_seconds)
-    if failure_step and failure_step == step:
+    if step in state.failures or (failure_step and failure_step == step):
         raise IntegrationError("PROVISIONING_STEP_FAILED", f"Injected failure at {step}")
 
 
 @dataclass
 class FakeState:
     latency_seconds: float = 0.0
+    # Steps that fail now. A test removes one to simulate the recovery of the service.
+    failures: set[str] = field(default_factory=set)
+    plans: dict[str, int | None] = field(default_factory=lambda: {"starter": 2, "pro": 5})
+    paused_endpoints: set[str] = field(default_factory=set)
+    inactive_workflows: set[str] = field(default_factory=set)
+    suspended_instances: set[str] = field(default_factory=set)
+    merchant_names: dict[str, str] = field(default_factory=dict)
     customers: dict[str, str] = field(default_factory=dict)
     licenses: dict[str, dict[str, Any]] = field(default_factory=dict)
-    convoy_projects: dict[str, dict[str, Any]] = field(default_factory=dict)
-    n8n_projects: dict[str, dict[str, Any]] = field(default_factory=dict)
+    # One project for every tenant, as in the real services. The objects are by name.
+    convoy: dict[str, Any] = field(
+        default_factory=lambda: {
+            "id": "convoy-project-shared",
+            "subscriptions": {},
+            "sources": {},
+            "endpoints": {},
+            "verified_sources": set(),
+            "events": [],
+            "event_deliveries": [],
+        }
+    )
+    n8n: dict[str, dict[str, str]] = field(
+        default_factory=lambda: {"workflows": {}, "credentials": {}}
+    )
     databases: dict[str, str] = field(default_factory=dict)
     roles: set[str] = field(default_factory=set)
     containers: dict[str, ContainerSpec] = field(default_factory=dict)
@@ -45,8 +69,15 @@ class FakeState:
         default_factory=dict
     )
     medusa_order_history: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
+    medusa_ingestion_failures: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
     secrets: dict[str, tuple[str, int]] = field(default_factory=dict)
     traefik_routes: dict[str, dict[str, Any]] = field(default_factory=dict)
+    tracking_routes: dict[str, str] = field(default_factory=dict)
+    novu_triggers: dict[str, NovuTrigger] = field(default_factory=dict)
+    novu_outcomes: dict[str, NovuOutcome] = field(default_factory=dict)
+    novu_online: set[str] = field(default_factory=set)
+    novu_integrations: dict[str, dict[str, Any]] = field(default_factory=dict)
+    novu_telegram_chats: dict[str, tuple[str, str]] = field(default_factory=dict)
 
 
 class FakeKeygate:
@@ -65,12 +96,16 @@ class FakeKeygate:
         self, customer_ref: ExternalRef, ctx: ProvisioningContext
     ) -> LicenseResult:
         await _maybe_fail(self.state, self.failure_step, "keygate_license")
-        key = f"{customer_ref.external_id}:{ctx.plan_code}"
+        key = f"{ctx.tenant_id}:{ctx.plan_code}"
+        found = self.state.licenses.get(key)
+        if found is not None and found["status"] == "revoked":
+            self.state.licenses[f"{key}:{found['id']}"] = self.state.licenses.pop(key)
         if key not in self.state.licenses:
             self.state.licenses[key] = {
                 "id": f"kg-license-{uuid.uuid4().hex[:12]}",
                 "license_key": f"fake-license-{uuid.uuid4().hex}",
                 "plan_code": ctx.plan_code,
+                "status": "active",
             }
         license_data = self.state.licenses[key]
         return LicenseResult(
@@ -78,10 +113,69 @@ class FakeKeygate:
             license_data["license_key"],
         )
 
+    def _license(self, license_ref: ExternalRef) -> dict[str, Any] | None:
+        return next(
+            (
+                item
+                for item in self.state.licenses.values()
+                if item["id"] == license_ref.external_id
+            ),
+            None,
+        )
+
+    def _existing_license(self, license_ref: ExternalRef) -> dict[str, Any]:
+        found = self._license(license_ref)
+        if found is None:
+            raise IntegrationError("KEYGATE_LICENSE_NOT_FOUND", "The license is not in Keygate")
+        return found
+
+    async def list_plans(self) -> list[PlanInfo]:
+        await _maybe_fail(self.state, self.failure_step, "keygate_plan")
+        return [
+            PlanInfo(code, f"kg-plan-{code}", limit) for code, limit in self.state.plans.items()
+        ]
+
+    async def get_plan(self, plan_code: str) -> PlanInfo:
+        await _maybe_fail(self.state, self.failure_step, "keygate_plan")
+        if plan_code not in self.state.plans:
+            raise IntegrationError("KEYGATE_PLAN_NOT_FOUND", f"Keygate has no plan {plan_code}")
+        return PlanInfo(plan_code, f"kg-plan-{plan_code}", self.state.plans[plan_code])
+
+    async def get_license(self, license_ref: ExternalRef) -> LicenseState | None:
+        await _maybe_fail(self.state, self.failure_step, "keygate_read")
+        found = self._license(license_ref)
+        if found is None:
+            return None
+        return LicenseState(
+            status=found["status"],
+            plan_code=found["plan_code"],
+            max_sources=self.state.plans.get(found["plan_code"]),
+            usable=found["status"] == "active",
+        )
+
+    async def suspend_license(self, license_ref: ExternalRef) -> None:
+        await _maybe_fail(self.state, self.failure_step, "keygate_suspend")
+        found = self._existing_license(license_ref)
+        if found["status"] == "active":
+            found["status"] = "suspended"
+
+    async def reinstate_license(self, license_ref: ExternalRef) -> None:
+        await _maybe_fail(self.state, self.failure_step, "keygate_reinstate")
+        found = self._existing_license(license_ref)
+        if found["status"] == "revoked":
+            raise IntegrationError("KEYGATE_LICENSE_REVOKED", "The license is revoked")
+        if found["status"] not in {"active", "suspended"}:
+            raise IntegrationError("KEYGATE_LICENSE_NOT_USABLE", "The license is not usable")
+        found["status"] = "active"
+
+    async def change_plan(self, license_ref: ExternalRef, plan: PlanInfo) -> None:
+        await _maybe_fail(self.state, self.failure_step, "keygate_change_plan")
+        self._existing_license(license_ref)["plan_code"] = plan.code
+
     async def revoke_license(self, license_ref: ExternalRef) -> None:
-        for data in self.state.licenses.values():
-            if data["id"] == license_ref.external_id:
-                data["revoked"] = "true"
+        found = self._license(license_ref)
+        if found is not None:
+            found["status"] = "revoked"
 
     async def delete_customer(self, customer_ref: ExternalRef) -> None:
         for key, value in list(self.state.customers.items()):
@@ -92,33 +186,18 @@ class FakeKeygate:
         return HealthResult("keygate", True)
 
 
+def _named(objects: dict[str, str], name: str, prefix: str) -> str:
+    return objects.setdefault(name, f"{prefix}-{uuid.uuid4().hex[:12]}")
+
+
 class FakeConvoy:
     def __init__(self, state: FakeState, failure_step: str = "") -> None:
         self.state = state
         self.failure_step = failure_step
 
-    async def ensure_project(self, ctx: ProvisioningContext) -> ExternalRef:
+    async def ensure_project(self) -> ExternalRef:
         await _maybe_fail(self.state, self.failure_step, "convoy_project")
-        key = str(ctx.tenant_id)
-        project = self.state.convoy_projects.get(key)
-        if project is None:
-            project = {
-                "id": f"convoy-project-{uuid.uuid4().hex[:12]}",
-                "sources": {},
-                "source_urls": {},
-                "source_verifiers": {},
-                "endpoints": {},
-                "endpoint_urls": {},
-                "subscriptions": {},
-                "events": [],
-                "event_deliveries": [],
-                "api_key": f"fake-project-key-{uuid.uuid4().hex[:12]}",
-            }
-            self.state.convoy_projects[key] = project
-        return ExternalRef(
-            project["id"],
-            {"owner_id": key, "project_api_key": project["api_key"]},
-        )
+        return ExternalRef(self.state.convoy["id"])
 
     async def ensure_endpoint(
         self,
@@ -128,17 +207,11 @@ class FakeConvoy:
         ctx: ProvisioningContext,
         webhook_url: str,
         endpoint_secret: str,
-        project_token: str | None = None,
     ) -> ExternalRef:
         await _maybe_fail(self.state, self.failure_step, "convoy_endpoint")
-        project = self._project_by_id(project_ref.external_id)
-        if project is None:
-            raise IntegrationError("CONVOY_PROJECT_NOT_FOUND", "Convoy project missing")
-        if channel.value not in project["endpoints"]:
-            project["endpoints"][channel.value] = f"convoy-endpoint-{uuid.uuid4().hex[:12]}"
-        project["endpoint_urls"][channel.value] = webhook_url
+        name = f"{ctx.slug}-{channel.value}-endpoint"
         return ExternalRef(
-            project["endpoints"][channel.value],
+            _named(self.state.convoy["endpoints"], name, "convoy-endpoint"),
             {"channel": channel.value, "url": webhook_url, "owner_id": str(ctx.tenant_id)},
         )
 
@@ -150,24 +223,17 @@ class FakeConvoy:
         ctx: ProvisioningContext,
         profile: Any,
         hmac_secret: str | None = None,
-        project_token: str | None = None,
     ) -> ExternalRef:
         await _maybe_fail(self.state, self.failure_step, f"convoy_source:{channel.value}")
-        project = self._project_by_id(project_ref.external_id)
-        if project is None:
-            raise IntegrationError("CONVOY_PROJECT_NOT_FOUND", "Convoy project missing")
-        if channel.value not in project["sources"]:
-            project["sources"][channel.value] = f"convoy-source-{uuid.uuid4().hex[:12]}"
-            project["source_urls"][channel.value] = (
-                f"http://convoy:5005/ingest/{project['sources'][channel.value]}"
-            )
+        name = f"{ctx.slug}-{channel.value}-source"
+        source_id = _named(self.state.convoy["sources"], name, "convoy-source")
         if hmac_secret:
-            project["source_verifiers"][channel.value] = "configured"
+            self.state.convoy["verified_sources"].add(source_id)
         return ExternalRef(
-            project["sources"][channel.value],
+            source_id,
             {
                 "channel": channel.value,
-                "url": project["source_urls"][channel.value],
+                "url": f"http://convoy:5005/ingest/{source_id}",
                 "profile_version": getattr(profile, "profile_version", "test-v1"),
             },
         )
@@ -179,16 +245,10 @@ class FakeConvoy:
         *,
         profile: Any,
         hmac_secret: str,
-        project_token: str | None = None,
     ) -> None:
-        project = self._project_by_id(project_ref.external_id)
-        if project is None:
-            raise IntegrationError("CONVOY_PROJECT_NOT_FOUND", "Convoy project missing")
-        for channel, value in project["sources"].items():
-            if value == source_id:
-                project["source_verifiers"][channel] = "configured"
-                return
-        raise IntegrationError("CONVOY_SOURCE_NOT_FOUND", "Convoy source missing")
+        if source_id not in self.state.convoy["sources"].values():
+            raise IntegrationError("CONVOY_SOURCE_NOT_FOUND", "Convoy source missing")
+        self.state.convoy["verified_sources"].add(source_id)
 
     async def ensure_subscription(
         self,
@@ -199,52 +259,46 @@ class FakeConvoy:
         *,
         ctx: ProvisioningContext,
         retry_policy: dict[str, Any] | None = None,
-        project_token: str | None = None,
     ) -> ExternalRef:
         await _maybe_fail(self.state, self.failure_step, f"convoy_source:{channel.value}")
-        project = self._project_by_id(project_ref.external_id)
-        if project is None:
-            raise IntegrationError("CONVOY_PROJECT_NOT_FOUND", "Convoy project missing")
-        if channel.value not in project["subscriptions"]:
-            project["subscriptions"][channel.value] = (
-                f"convoy-subscription-{uuid.uuid4().hex[:12]}"
-            )
-        return ExternalRef(project["subscriptions"][channel.value])
-
-    def _project_by_id(self, project_id: str) -> dict[str, Any] | None:
-        return next(
-            (project for project in self.state.convoy_projects.values() if project["id"] == project_id),
-            None,
+        name = f"{ctx.slug}-{channel.value}-subscription"
+        return ExternalRef(
+            _named(self.state.convoy["subscriptions"], name, "convoy-subscription")
         )
 
-    async def list_events(
-        self,
-        project_id: str,
-        *,
-        project_token: str | None = None,
-        params: dict[str, Any] | None = None,
-    ) -> list[dict[str, Any]]:
-        project = self._project_by_id(project_id)
-        if project is None:
-            raise IntegrationError("CONVOY_PROJECT_NOT_FOUND", "Convoy project missing")
-        return list(project.get("events", []))
+    async def list_events(self, project_id: str, *, source_id: str) -> list[dict[str, Any]]:
+        return [e for e in self.state.convoy["events"] if e["source_id"] == source_id]
 
     async def list_event_deliveries(
-        self,
-        project_id: str,
-        *,
-        project_token: str | None = None,
-        params: dict[str, Any] | None = None,
+        self, project_id: str, *, endpoint_id: str, params: dict[str, Any] | None = None
     ) -> list[dict[str, Any]]:
-        project = self._project_by_id(project_id)
-        if project is None:
-            raise IntegrationError("CONVOY_PROJECT_NOT_FOUND", "Convoy project missing")
-        return list(project.get("event_deliveries", []))
+        deliveries = self.state.convoy["event_deliveries"]
+        return [d for d in deliveries if d["endpoint_id"] == endpoint_id]
 
-    async def delete_project(self, project_ref: ExternalRef) -> None:
-        for key, project in list(self.state.convoy_projects.items()):
-            if project["id"] == project_ref.external_id:
-                self.state.convoy_projects.pop(key, None)
+    async def _existing_endpoint(self, endpoint_id: str, step: str) -> None:
+        await _maybe_fail(self.state, self.failure_step, step)
+        if endpoint_id not in self.state.convoy["endpoints"].values():
+            raise IntegrationError("CONVOY_ENDPOINT_NOT_FOUND", "The Convoy endpoint is missing")
+
+    async def pause_endpoint(self, project_ref: ExternalRef, endpoint_id: str) -> None:
+        await self._existing_endpoint(endpoint_id, "convoy_pause")
+        self.state.paused_endpoints.add(endpoint_id)
+
+    async def activate_endpoint(self, project_ref: ExternalRef, endpoint_id: str) -> None:
+        await self._existing_endpoint(endpoint_id, "convoy_activate")
+        self.state.paused_endpoints.discard(endpoint_id)
+
+    async def delete_tenant(self, project_ref: ExternalRef, slug: str) -> None:
+        for channel in Channel:
+            self._delete(slug, channel)
+
+    async def delete_channel(self, project_ref: ExternalRef, slug: str, channel: Channel) -> None:
+        await _maybe_fail(self.state, self.failure_step, "convoy_delete")
+        self._delete(slug, channel)
+
+    def _delete(self, slug: str, channel: Channel) -> None:
+        for kind in ("subscription", "source", "endpoint"):
+            self.state.convoy[f"{kind}s"].pop(f"{slug}-{channel.value}-{kind}", None)
 
     async def health(self) -> HealthResult:
         return HealthResult("convoy", True)
@@ -254,49 +308,18 @@ class FakeN8n:
     def __init__(self, state: FakeState, failure_step: str = "") -> None:
         self.state = state
         self.failure_step = failure_step
-        self.capabilities_enabled = True
-
-    async def capabilities(self) -> bool:
-        return self.capabilities_enabled
-
-    async def ensure_project(self, ctx: ProvisioningContext) -> ExternalRef:
-        await _maybe_fail(self.state, self.failure_step, "n8n_project")
-        if not self.capabilities_enabled:
-            raise IntegrationError("N8N_PROJECTS_UNAVAILABLE", "n8n projects are unavailable")
-        key = str(ctx.tenant_id)
-        project = self.state.n8n_projects.get(key)
-        if project is None:
-            project = {
-                "id": f"n8n-project-{uuid.uuid4().hex[:12]}",
-                "workflows": {},
-                "credentials": {},
-            }
-            self.state.n8n_projects[key] = project
-        return ExternalRef(project["id"])
 
     async def ensure_credential(
-        self,
-        project_ref: ExternalRef,
-        ctx: ProvisioningContext,
-        *,
-        name: str,
-        header_name: str,
-        token: str,
+        self, ctx: ProvisioningContext, *, header_name: str, token: str
     ) -> ExternalRef:
         await _maybe_fail(self.state, self.failure_step, "n8n_credential")
-        project = next(
-            (item for item in self.state.n8n_projects.values() if item["id"] == project_ref.external_id),
-            None,
+        name = credential_name(ctx.slug)
+        return ExternalRef(
+            _named(self.state.n8n["credentials"], name, "n8n-credential"), {"name": name}
         )
-        if project is None:
-            raise IntegrationError("N8N_PROJECT_NOT_FOUND", "n8n project missing")
-        if name not in project["credentials"]:
-            project["credentials"][name] = f"n8n-credential-{uuid.uuid4().hex[:12]}"
-        return ExternalRef(project["credentials"][name], {"name": name})
 
     async def ensure_workflow(
         self,
-        project_ref: ExternalRef,
         channel: Channel,
         ctx: ProvisioningContext,
         *,
@@ -304,16 +327,13 @@ class FakeN8n:
         parameters: dict[str, str] | None = None,
     ) -> ExternalRef:
         await _maybe_fail(self.state, self.failure_step, f"n8n_workflow:{channel.value}")
-        project = next(
-            (item for item in self.state.n8n_projects.values() if item["id"] == project_ref.external_id),
-            None,
+        workflow_id = _named(
+            self.state.n8n["workflows"], workflow_name(ctx.slug, channel), "n8n-workflow"
         )
-        if project is None:
-            raise IntegrationError("N8N_PROJECT_NOT_FOUND", "n8n project missing")
-        if channel.value not in project["workflows"]:
-            project["workflows"][channel.value] = f"n8n-workflow-{uuid.uuid4().hex[:12]}"
+        # As in the real adapter, saving a workflow also activates it.
+        self.state.inactive_workflows.discard(workflow_id)
         return ExternalRef(
-            project["workflows"][channel.value],
+            workflow_id,
             {
                 "channel": channel.value,
                 "webhook_path": f"webhooks/{ctx.slug}/{channel.value}",
@@ -324,12 +344,21 @@ class FakeN8n:
         )
 
     async def activate_workflow(self, workflow_ref: ExternalRef) -> None:
-        return None
+        await _maybe_fail(self.state, self.failure_step, "n8n_activate")
+        self.state.inactive_workflows.discard(workflow_ref.external_id)
 
-    async def delete_project(self, project_ref: ExternalRef) -> None:
-        for key, project in list(self.state.n8n_projects.items()):
-            if project["id"] == project_ref.external_id:
-                self.state.n8n_projects.pop(key, None)
+    async def deactivate_workflow(self, workflow_ref: ExternalRef) -> None:
+        await _maybe_fail(self.state, self.failure_step, "n8n_deactivate")
+        self.state.inactive_workflows.add(workflow_ref.external_id)
+
+    async def delete_tenant(self, slug: str) -> None:
+        for channel in Channel:
+            self.state.n8n["workflows"].pop(workflow_name(slug, channel), None)
+        self.state.n8n["credentials"].pop(credential_name(slug), None)
+
+    async def delete_channel(self, slug: str, channel: Channel) -> None:
+        await _maybe_fail(self.state, self.failure_step, "n8n_delete")
+        self.state.n8n["workflows"].pop(workflow_name(slug, channel), None)
 
     async def health(self) -> HealthResult:
         return HealthResult("n8n", True)
@@ -368,6 +397,19 @@ class FakeDockerRuntime:
         self.state.containers[spec.name] = spec
         return ExternalRef(spec.name)
 
+    async def replace_container(self, spec: ContainerSpec) -> ExternalRef:
+        if spec.name in self.state.containers:
+            self.state.containers[f"{spec.name}-previous"] = self.state.containers.pop(spec.name)
+        return await self.ensure_container(spec)
+
+    async def confirm_replacement(self, name: str) -> None:
+        self.state.containers.pop(f"{name}-previous", None)
+
+    async def restore_previous(self, name: str) -> None:
+        previous = self.state.containers.pop(f"{name}-previous", None)
+        if previous is not None:
+            self.state.containers[name] = previous
+
     async def remove_container(self, name: str) -> None:
         self.state.containers.pop(name, None)
 
@@ -397,9 +439,13 @@ class FakeMedusa:
         runtime_spec: ContainerSpec,
         *,
         internal_token: str | None = None,
+        replace_existing: bool = False,
     ) -> ExternalRef:
         await _maybe_fail(self.state, self.failure_step, "medusa_instance")
-        ref = await self.docker_runtime.ensure_container(runtime_spec)
+        if replace_existing:
+            ref = await self.docker_runtime.replace_container(runtime_spec)
+        else:
+            ref = await self.docker_runtime.ensure_container(runtime_spec)
         self._instances[ref.external_id] = str(ctx.tenant_id)
         if internal_token:
             self._tokens[ref.external_id] = internal_token
@@ -424,10 +470,10 @@ class FakeMedusa:
             )
             if existing is None:
                 existing = {
-                    "external_id": f"medusa-user-{uuid.uuid4().hex[:12]}",
+                    "external_id": str(uuid.uuid4()),
+                    "created_at": datetime.now(UTC).isoformat(),
                     "email": str(user.email),
                     "role": user.role.value,
-                    "temporary_password": f"Tmp-{uuid.uuid4().hex}",
                 }
                 stored.append(existing)
             results.append(
@@ -435,7 +481,6 @@ class FakeMedusa:
                     external_id=existing["external_id"],
                     email=existing["email"],
                     role=PanelUserRole(existing["role"]),
-                    temporary_password=existing["temporary_password"],
                 )
             )
         return results
@@ -506,6 +551,59 @@ class FakeMedusa:
             }
             self.state.medusa_order_alerts.append(alert)
         return existing
+
+    async def list_panel_users(
+        self, instance_ref: ExternalRef, *, internal_token: str | None = None
+    ) -> list[dict[str, Any]]:
+        await _maybe_fail(self.state, self.failure_step, "medusa_users")
+        tenant_id = self._instances.get(instance_ref.external_id)
+        if tenant_id is None:
+            raise IntegrationError("MEDUSA_UNAVAILABLE", "Unknown Medusa instance", transient=True)
+        return [
+            {
+                "id": user["external_id"],
+                "email": user["email"],
+                "role": user["role"],
+                "status": user.get("status", "pending"),
+                "password_expires_at": user.get("password_expires_at"),
+                "created_at": user["created_at"],
+                "revoked_at": user.get("revoked_at"),
+            }
+            for user in self.state.medusa_users[tenant_id]
+        ]
+
+    async def set_merchant_name(
+        self, instance_ref: ExternalRef, name: str, *, internal_token: str | None = None
+    ) -> None:
+        await _maybe_fail(self.state, self.failure_step, "merchant_name")
+        self.state.merchant_names[instance_ref.external_id] = name
+
+    async def is_suspended(
+        self, instance_ref: ExternalRef, *, internal_token: str | None = None
+    ) -> bool:
+        await _maybe_fail(self.state, self.failure_step, "medusa_access")
+        return instance_ref.external_id in self.state.suspended_instances
+
+    async def set_suspended(
+        self, instance_ref: ExternalRef, suspended: bool, *, internal_token: str | None = None
+    ) -> None:
+        await _maybe_fail(self.state, self.failure_step, "medusa_access")
+        if suspended:
+            self.state.suspended_instances.add(instance_ref.external_id)
+        else:
+            self.state.suspended_instances.discard(instance_ref.external_id)
+
+    async def report_ingestion_failure(
+        self,
+        instance_ref: ExternalRef,
+        payload: dict[str, Any],
+        *,
+        internal_token: str | None = None,
+    ) -> None:
+        tenant_id = self._instances.get(instance_ref.external_id)
+        if tenant_id is None:
+            raise IntegrationError("MEDUSA_UNAVAILABLE", "Medusa is unreachable", transient=True)
+        self.state.medusa_ingestion_failures.setdefault(tenant_id, []).append(payload)
 
     async def list_order_alerts(
         self,
@@ -934,7 +1032,80 @@ class FakeTraefik:
         }
 
     async def delete_route(self, route_name: str) -> None:
+        await _maybe_fail(self.state, self.failure_step, "traefik_delete")
         self.state.traefik_routes.pop(route_name, None)
+
+    async def upsert_tracking_page_route(self) -> None:
+        return None
+
+    async def upsert_tracking_route(self, *, tenant_slug: str, upstream_url: str) -> None:
+        await _maybe_fail(self.state, self.failure_step, "tracking_route")
+        self.state.tracking_routes[tenant_slug] = upstream_url
+
+    async def delete_tracking_route(self, tenant_slug: str) -> None:
+        await _maybe_fail(self.state, self.failure_step, "tracking_delete")
+        self.state.tracking_routes.pop(tenant_slug, None)
+
+
+class FakeNovu:
+    """In-memory Novu. A repeated transaction is accepted and not sent again."""
+
+    configured = True
+
+    def __init__(self, state: FakeState, failure_step: str = "") -> None:
+        self.state = state
+        self.failure_step = failure_step
+
+    async def trigger(self, notification: NovuTrigger) -> None:
+        await _maybe_fail(self.state, self.failure_step, "novu_trigger")
+        self.state.novu_triggers.setdefault(notification.transaction_id, notification)
+
+    async def get_outcome(self, transaction_id: str) -> NovuOutcome | None:
+        if transaction_id in self.state.novu_outcomes:
+            return self.state.novu_outcomes[transaction_id]
+        trigger = self.state.novu_triggers.get(transaction_id)
+        return NovuOutcome(trigger.subscriber_id, "sent") if trigger else None
+
+    async def is_online(self, subscriber_id: str) -> bool:
+        return subscriber_id in self.state.novu_online
+
+    async def list_integrations(self) -> list[dict[str, Any]]:
+        return list(self.state.novu_integrations.values())
+
+    async def upsert_integration(
+        self, *, identifier: str, provider: str, channel: str, credentials: dict[str, Any]
+    ) -> SavedIntegration:
+        await _maybe_fail(self.state, self.failure_step, "novu_save")
+        created = identifier not in self.state.novu_integrations
+        self.state.novu_integrations[identifier] = {
+            "identifier": identifier,
+            "providerId": provider,
+            "channel": channel,
+            "credentials": credentials,
+        }
+        return SavedIntegration(created)
+
+    async def delete_integration(self, identifier: str) -> bool:
+        await _maybe_fail(self.state, self.failure_step, "novu_delete")
+        return self.state.novu_integrations.pop(identifier, None) is not None
+
+    async def create_telegram_link(
+        self, *, subscriber_id: str, integration_identifier: str, tenant_id: str
+    ) -> str:
+        self.state.novu_telegram_chats.pop(subscriber_id, None)
+        return f"https://t.me/fake_bot?start={uuid.uuid4().hex}"
+
+    async def is_telegram_linked(self, *, subscriber_id: str, integration_identifier: str) -> bool:
+        linked = self.state.novu_telegram_chats.get(subscriber_id)
+        return linked is not None and linked[0] == integration_identifier
+
+    async def set_telegram_chat(
+        self, *, subscriber_id: str, integration_identifier: str, tenant_id: str, chat_id: str
+    ) -> None:
+        self.state.novu_telegram_chats[subscriber_id] = (integration_identifier, chat_id)
+
+    async def health(self) -> HealthResult:
+        return HealthResult("novu", True)
 
 
 @dataclass
@@ -948,6 +1119,7 @@ class FakeStack:
     secret_store: FakeSecretStore
     health_probe: FakeHealthProbe
     traefik: FakeTraefik
+    novu: FakeNovu
     state: FakeState
 
 
@@ -964,5 +1136,6 @@ def build_fake_stack(failure_step: str = "", latency_seconds: float = 0.0) -> Fa
         secret_store=FakeSecretStore(state, failure_step),
         health_probe=FakeHealthProbe(state, failure_step),
         traefik=FakeTraefik(state, failure_step),
+        novu=FakeNovu(state, failure_step),
         state=state,
     )

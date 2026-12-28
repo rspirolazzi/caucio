@@ -1,9 +1,15 @@
 from __future__ import annotations
 
+from typing import Any
+
 from celery import Celery
+from celery.signals import worker_ready
 
 from admin_api.core.config import get_settings
+from admin_api.core.logging import get_logger
+from admin_api.integrations.traefik import build_route_writer
 
+logger = get_logger(__name__)
 settings = get_settings()
 
 celery_app = Celery(
@@ -13,6 +19,9 @@ celery_app = Celery(
     include=[
         "admin_api.workers.provisioning_tasks",
         "admin_api.workers.ingestion_tasks",
+        "admin_api.workers.notification_tasks",
+        "admin_api.workers.license_tasks",
+        "admin_api.workers.channel_tasks",
     ],
 )
 celery_app.conf.update(
@@ -32,7 +41,14 @@ celery_app.conf.update(
         "admin_api.cleanup_tenant": {"queue": "provisioning"},
         "admin_api.recover_stale_attempts": {"queue": "provisioning"},
         "admin_api.reconcile_ingestion_tenants": {"queue": "provisioning"},
-        "admin_api.sync_ingress_routes": {"queue": "provisioning"},
+        "admin_api.enable_notifications": {"queue": "provisioning"},
+        "admin_api.report_ingestion_failures": {"queue": "provisioning"},
+        # Its own queue and worker: these cannot wait behind a provisioning.
+        "admin_api.run_license_operation": {"queue": "licensing"},
+        "admin_api.recover_license_operations": {"queue": "licensing"},
+        "admin_api.sync_ingress_routes": {"queue": "licensing"},
+        "admin_api.run_channel_change": {"queue": "licensing"},
+        "admin_api.recover_channel_changes": {"queue": "licensing"},
     },
     beat_schedule={
         "recover-stale-provisioning-attempts": {
@@ -43,5 +59,36 @@ celery_app.conf.update(
             "task": "admin_api.reconcile_ingestion_tenants",
             "schedule": 3600.0,
         },
+        "recover-license-operations": {
+            "task": "admin_api.recover_license_operations",
+            "schedule": 60.0,
+            "options": {"expires": 55},
+        },
+        "recover-channel-changes": {
+            "task": "admin_api.recover_channel_changes",
+            "schedule": 60.0,
+            "options": {"expires": 55},
+        },
+        "report-ingestion-failures": {
+            "task": "admin_api.report_ingestion_failures",
+            "schedule": 60.0,
+            # A run that waited too long is dropped: the next one reports the same.
+            "options": {"expires": 55},
+        },
     },
 )
+
+
+@worker_ready.connect
+def publish_admin_panel(**_: Any) -> None:
+    """At startup, because the panel is needed before the first tenant exists."""
+    if not settings.admin_panel_host or not settings.traefik_dynamic_dir:
+        return
+    try:
+        build_route_writer(settings).write_admin_panel_route(
+            host=settings.admin_panel_host,
+            panel_url=settings.admin_panel_internal_url,
+            api_url=settings.admin_api_internal_url,
+        )
+    except OSError:
+        logger.exception("admin_panel_route_not_written")

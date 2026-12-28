@@ -1,4 +1,6 @@
 import type { Pool, PoolClient } from "pg"
+import { wakeDispatcher } from "./notifications/dispatcher"
+import { attachConsumer } from "./notifications/recipients"
 import { getActiveVersion } from "./order-state-catalog"
 import {
   OrderStateTransitionError,
@@ -82,6 +84,52 @@ function itemRows(payload: IngestedOrderPayload): Array<Record<string, unknown>>
     unit_price: Number(item.unit_price ?? 0),
     metadata: { external_item_id: item.external_item_id, sku: item.sku ?? null },
   }))
+}
+
+/**
+ * Leave the order with exactly the items of the payload. updateOrders cannot do it:
+ * it tries to insert the items again. An item is recognized by its external id.
+ */
+async function syncItems(
+  orderService: any,
+  pool: Pool,
+  orderId: string,
+  items: Array<Record<string, unknown>>
+): Promise<void> {
+  await withTransaction(pool, async (client) => {
+    // Two deliveries of the same event must not add the same item twice.
+    await client.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [`order-items:${orderId}`])
+    const current = await client.query<{
+      id: string
+      item_id: string
+      external_id: string | null
+    }>(
+      `SELECT detail.id, detail.item_id, item.metadata->>'external_item_id' AS external_id
+         FROM "order" o
+         JOIN order_item detail ON detail.order_id = o.id AND detail.version = o.version
+         JOIN order_line_item item ON item.id = detail.item_id
+        WHERE o.id = $1 AND detail.deleted_at IS NULL AND item.deleted_at IS NULL
+        ORDER BY detail.created_at, detail.id`,
+      [orderId]
+    )
+    const remaining = [...current.rows]
+    const added: Array<Record<string, unknown>> = []
+    for (const item of items) {
+      const externalId = (item.metadata as { external_item_id?: unknown }).external_item_id ?? null
+      const index = remaining.findIndex((row) => row.external_id === externalId)
+      if (index < 0) {
+        added.push(item)
+        continue
+      }
+      const [found] = remaining.splice(index, 1)
+      await orderService.updateOrderLineItems(found.item_id, item)
+    }
+    if (remaining.length > 0) {
+      await orderService.deleteOrderItems(remaining.map((row) => row.id))
+      await orderService.deleteOrderLineItems(remaining.map((row) => row.item_id))
+    }
+    if (added.length > 0) await orderService.createOrderLineItems(orderId, added)
+  })
 }
 
 function requestedStatus(payload: IngestedOrderPayload): string | null {
@@ -217,8 +265,8 @@ export async function upsertIngestedOrder(
       },
     }
     if (payload.customer?.email) update.email = payload.customer.email
-    if (items.length > 0) update.items = items
     await orderService.updateOrders(orderId, update)
+    if (items.length > 0) await syncItems(orderService, pool, orderId, items)
   } else {
     const data: Record<string, unknown> = {
       currency_code: medusaCurrency,
@@ -253,6 +301,11 @@ export async function upsertIngestedOrder(
         created,
         activeVersion,
         mappingVersion,
+      })
+      await attachConsumer(client, {
+        id: orderId,
+        channel: payload.channel,
+        customer: payload.customer ?? null,
       })
       if (created) {
         await insertCreationHistory(
@@ -294,6 +347,8 @@ export async function upsertIngestedOrder(
     }
     throw error
   }
+  // Not awaited: the order never waits for its notifications.
+  void wakeDispatcher(pool)
 
   const refreshed = await pool.query(
     `SELECT canonical_status, state_catalog_version, mapping_version

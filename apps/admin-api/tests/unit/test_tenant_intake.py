@@ -4,6 +4,7 @@ import pytest
 from pydantic import ValidationError
 
 from admin_api.core.errors import ConflictError, ErrorCode
+from admin_api.integrations.fakes import build_fake_stack
 from admin_api.schemas.tenants import TenantCreateRequest
 from admin_api.services.provisioning.idempotency import is_valid_slug, request_hash, slugify
 from admin_api.services.provisioning.intake import create_tenant
@@ -79,6 +80,7 @@ async def test_intake_replays_same_idempotency_key(db_session) -> None:
         TenantCreateRequest(**request()),
         "key-1",
         OPERATOR,
+        build_fake_stack(),
     )
     assert second.replayed is True
     assert second.tenant.id == first.tenant.id

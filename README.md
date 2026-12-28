@@ -1,10 +1,11 @@
 # Plataforma Omnicanal de Pedidos Ecommerce LATAM
 
 Monorepo de la plataforma. La implementación actual cubre el **control plane de alta de tenants**
-(SPEC-001) y la **ingesta de webhooks de pedidos** (SPEC-002): API administrativa, worker de
-provisioning, rollback, reintentos, runtime Medusa por tenant, ruteo Convoy/n8n/Traefik y
-configuración de canales. El Panel Admin (SPEC-005), los estados custom (SPEC-003) y la compilación
-de la APK (SPEC-006) no forman parte de esta entrega.
+(SPEC-001), la **ingesta de webhooks de pedidos** (SPEC-002), los **estados del pedido** (SPEC-003) y
+las **notificaciones** (SPEC-004), cuya bandeja en la aplicación espera Novu 3.22.0, y las **licencias y
+suspensión** de comercios (SPEC-008). El Panel Admin
+(SPEC-005) está en desarrollo: se puede entrar con segundo factor, dar de alta comercios, consultarlos,
+cambiarles el nombre, suspenderlos, reactivarlos, cambiarles el plan y manejar sus canales. Todavía no se manejan usuarios. El Panel Usuario (SPEC-006) no está implementado.
 
 ## Componentes
 
@@ -12,8 +13,10 @@ de la APK (SPEC-006) no forman parte de esta entrega.
   la base de plataforma; incluye source config, métricas, entregas y alertas de ingesta.
 - [`apps/medusa-tenant`](apps/medusa-tenant/README.md): imagen Medusa 2.x por tenant, migración de
   estados canónicos, ingesta interna de pedidos y endpoints internos de usuario/alertas.
+- `apps/tracking-page`: página pública donde el consumidor sigue su pedido y elige sus avisos.
+- [`automation/novu`](automation/novu): bootstrap de workflows y prueba previa de Novu.
 - [`infra/compose`](infra/compose/docker-compose.yml): PostgreSQL de plataforma y de tenants, Redis,
-  API y worker; el perfil `integrations` agrega Convoy, n8n, Traefik y sus bases. El worker es el
+  API y dos workers; el perfil `integrations` agrega Convoy, n8n, Novu, Keygate, Traefik, la página de seguimiento y sus bases. `admin-worker` es el
   único servicio con socket de Docker.
 - [`automation/n8n/templates`](automation/n8n/templates): registro versionado de plantillas de
   workflows por canal, con el pipeline de firma/normalización/Medusa.
@@ -21,6 +24,10 @@ de la APK (SPEC-006) no forman parte de esta entrega.
   tareas y contratos del alta de tenants.
 - [`specs/002-webhook-ingestion`](specs/002-webhook-ingestion/spec.md): especificación, plan,
   tareas, contratos y quickstart de la ingesta de webhooks.
+- [`specs/003-order-state-management`](specs/003-order-state-management/spec.md) y
+  [`specs/004-order-notifications`](specs/004-order-notifications/spec.md): estados y notificaciones.
+- [`specs/005-license-suspension`](specs/005-license-suspension/spec.md): licencias, planes y suspensión
+  (SPEC-008).
 - [`docs`](docs/TECHNICAL_DOCUMENT.md): documento técnico y runbooks operativos.
 
 ## Puesta en marcha
@@ -61,5 +68,7 @@ La guía de ingesta y su runbook están en
 - [README de admin-api](apps/admin-api/README.md)
 - [README de medusa-tenant](apps/medusa-tenant/README.md)
 - [Runbook de provisioning](docs/runbooks/tenant-provisioning.md)
+- [Runbook de notificaciones](docs/runbooks/notifications.md)
+- [Runbook de licencias y suspensión](docs/runbooks/license-suspension.md)
 - [Documento técnico](docs/TECHNICAL_DOCUMENT.md)
 - [Constitución del proyecto](.specify/memory/constitution.md)

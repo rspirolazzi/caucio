@@ -43,7 +43,8 @@ class ChannelSourceProfile:
             "type": "hmac",
             "hmac": {
                 "header": self.verifier_header,
-                "hash": self.verifier_hash,
+                # Convoy only accepts the name in upper case.
+                "hash": self.verifier_hash.upper(),
                 "encoding": self.verifier_encoding,
                 "secret": secret,
             },

@@ -38,17 +38,13 @@ async def test_n8n_credential_is_per_tenant_header_auth() -> None:
         platform_domain="localhost",
     )
     result = await adapter.ensure_credential(
-        ExternalRef("project-1"),
-        ctx,
-        name="medusa-cliente-demo",
-        header_name="X-Internal-Token",
-        token="tenant-internal-token",
+        ctx, header_name="X-Internal-Token", token="tenant-internal-token"
     )
     assert result.external_id == "credential-1"
     request = create.calls[0].request
     assert request.headers["X-N8N-API-KEY"] == "n8n-api-key"
     body = json.loads(request.content)
-    assert body["projectId"] == "project-1"
+    assert body["name"] == "medusa-cliente-demo"
     assert body["type"] == "httpHeaderAuth"
     assert body["data"] == {"name": "X-Internal-Token", "value": "tenant-internal-token"}
 
@@ -83,7 +79,6 @@ async def test_n8n_workflow_uses_credential_and_parameterized_medusa_url() -> No
         platform_domain="localhost",
     )
     workflow = await adapter.ensure_workflow(
-        ExternalRef("project-1"),
         Channel.RAPPI,
         ctx,
         credential_ref=ExternalRef("credential-1"),
@@ -91,7 +86,7 @@ async def test_n8n_workflow_uses_credential_and_parameterized_medusa_url() -> No
     )
     assert workflow.external_id == "workflow-1"
     body = json.loads(create.calls[0].request.content)
-    assert body["projectId"] == "project-1"
+    assert body["name"] == "cliente-demo-rappi-workflow"
     nodes = {node["name"]: node for node in body["nodes"]}
     assert nodes["Upsert Medusa"]["parameters"]["url"] == (
         "http://medusa-backend-cliente-demo:9000/internal/orders"

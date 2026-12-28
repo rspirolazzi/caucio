@@ -1,0 +1,170 @@
+openapi: 3.1.0
+info:
+  title: Public order tracking
+  version: 1.0.0
+  description: >-
+    Única API pública del Medusa del tenant, consumida por la página de seguimiento. Traefik
+    publica solo estas rutas, con límite de solicitudes, y elige el tenant por el slug. Un token
+    inválido, vencido o revocado recibe siempre el mismo 410, sin distinguir el motivo. Si el
+    tenant está suspendido, la ruta deja de publicarse y responde 404. Traefik genera el 404 y el
+    429, con cuerpo de texto.
+servers:
+  - url: https://{tracking_host}/api/{slug}
+    variables:
+      tracking_host: {default: track.localhost}
+      slug: {default: demo}
+security:
+  - trackingToken: []
+paths:
+  /tracking:
+    get:
+      operationId: getTracking
+      summary: Ver el pedido, su recorrido y las preferencias
+      responses:
+        "200":
+          description: Datos mínimos, sin contacto, domicilio ni importes
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Tracking"}
+        "410":
+          description: Enlace no disponible
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "429":
+          description: Demasiadas solicitudes
+  /tracking/preferences:
+    put:
+      operationId: putPreferences
+      summary: Reemplazar las preferencias del consumidor
+      description: >-
+        Un evento con lista vacía queda desactivado. Uno ausente vuelve al valor por defecto.
+        Elegir un canal no disponible responde 422.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/Preferences"}
+      responses:
+        "200":
+          description: Preferencias guardadas
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Preferences"}
+        "410":
+          description: Enlace no disponible
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "422":
+          description: Solicitud inválida
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "429":
+          description: Demasiadas solicitudes
+  /tracking/inbox-session:
+    post:
+      operationId: createInboxSession
+      summary: Abrir la bandeja en tiempo real del pedido
+      responses:
+        "201":
+          description: Sesión de corta vida
+          content:
+            application/json:
+              schema: {$ref: "./gateway.openapi.yaml#/components/schemas/InboxSession"}
+        "410":
+          description: Enlace no disponible
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "429":
+          description: Demasiadas solicitudes
+        "503":
+          description: Servicio no disponible
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+  /tracking/telegram-link:
+    post:
+      operationId: createTelegramLink
+      summary: Obtener el enlace para vincular Telegram
+      responses:
+        "201":
+          description: Enlace al bot del comerciante
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [url]
+                properties:
+                  url: {type: string, format: uri}
+        "409":
+          description: Conflicto
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "410":
+          description: Enlace no disponible
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "429":
+          description: Demasiadas solicitudes
+        "503":
+          description: Servicio no disponible
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+components:
+  securitySchemes:
+    trackingToken: {type: apiKey, in: header, name: X-Tracking-Token}
+  schemas:
+    Error:
+      type: object
+      required: [code, message]
+      properties:
+        code: {type: string}
+        message: {type: string}
+    ChannelName: {type: string, enum: [in_app, email, sms, telegram]}
+    Preferences:
+      type: object
+      additionalProperties: false
+      properties:
+        order.created: {$ref: "#/components/schemas/ChannelList"}
+        order.status_changed: {$ref: "#/components/schemas/ChannelList"}
+        order.cancelled: {$ref: "#/components/schemas/ChannelList"}
+    ChannelList:
+      type: array
+      uniqueItems: true
+      maxItems: 4
+      items: {$ref: "#/components/schemas/ChannelName"}
+    Tracking:
+      type: object
+      additionalProperties: false
+      required: [merchant_name, order_reference, status, history, channels, preferences]
+      properties:
+        merchant_name: {type: string}
+        order_reference: {type: string}
+        status: {$ref: "#/components/schemas/StatusEntry"}
+        history:
+          type: array
+          items: {$ref: "#/components/schemas/StatusEntry"}
+        channels:
+          type: array
+          description: Canales configurados y con destino; Telegram aparece también sin vincular
+          items:
+            type: object
+            additionalProperties: false
+            required: [channel, needs_linking]
+            properties:
+              channel: {$ref: "#/components/schemas/ChannelName"}
+              needs_linking: {type: boolean}
+        preferences: {$ref: "#/components/schemas/Preferences"}
+    StatusEntry:
+      type: object
+      additionalProperties: false
+      required: [label, occurred_at]
+      properties:
+        label: {type: string}
+        occurred_at: {type: string, format: date-time}

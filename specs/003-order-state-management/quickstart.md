@@ -29,7 +29,7 @@ Aplicar la migración base y la de estados en el Medusa del tenant:
 docker run --rm \
   -e DATABASE_URL="<database-url-del-tenant>" \
   medusa-tenant:local \
-  sh -c "npx medusa db:migrate"
+  sh -c "medusa db:migrate --execute-safe-links && node src/scripts/migrate.js"
 ```
 
 En un tenant nuevo, el provisioning aplica las migraciones y crea la versión 1 del catálogo. En un

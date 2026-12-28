@@ -9,6 +9,7 @@ from openapi_spec_validator.readers import read_from_filename
 
 from admin_api.api.deps import get_operator
 from admin_api.core.security import OperatorPrincipal
+from admin_api.domain.operators import OperatorRole
 from admin_api.main import app
 from tests.helpers import ADMIN_HEADERS, tenant_payload
 
@@ -143,7 +144,7 @@ async def test_missing_and_unauthenticated(client) -> None:
 @pytest.mark.asyncio
 async def test_forbidden_for_operator_without_permission(client) -> None:
     def viewer() -> OperatorPrincipal:
-        return OperatorPrincipal(subject="viewer", roles=frozenset({"viewer"}))
+        return OperatorPrincipal(subject="viewer", role=OperatorRole.READ)
 
     app.dependency_overrides[get_operator] = viewer
     response = await client.post(

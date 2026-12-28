@@ -1,6 +1,6 @@
 # Contratos de adaptadores de provisioning
 
-**Fecha**: 2026-12-22
+**Fecha**: 2026-12-22, actualizado el 2026-12-24
 **Spec**: [../spec.md](../spec.md)
 
 Estos contratos definen la frontera entre el orquestador y los sistemas externos. Cada adaptador se
@@ -45,23 +45,26 @@ es una operación distinta, fuera de esta funcionalidad.
 
 | Método | Resultado | Notas |
 |---|---|---|
-| `ensure_project(team, tenant)` | `ExternalRef` | Proyecto `tenant-<slug>` con `owner_id = tenant_id`. |
+| `ensure_project()` | `ExternalRef` | Proyecto `platform-ingestion`, uno para todos los tenants. No admite dos llamadas a la vez: el provisioning usa un bloqueo de PostgreSQL. |
 | `ensure_source(project_ref, channel)` | `ExternalRef` | Source por canal; credenciales de canal no se solicitan aquí. |
-| `ensure_endpoint(project_ref, tenant)` | `ExternalRef` | Endpoint del tenant para el ruteo de ingesta. |
+| `ensure_endpoint(project_ref, channel)` | `ExternalRef` | Endpoint por canal con `owner_id = tenant_id`. |
 | `ensure_subscription(source_ref, endpoint_ref)` | `ExternalRef` | Subscription por canal seleccionado. |
-| `delete_project(project_ref)` | `void` | Elimina el proyecto y sus hijos en el rollback. |
+| `list_events(source_id)`, `list_event_deliveries(endpoint_id)` | lista | El filtro es obligatorio: el proyecto tiene los datos de todos los tenants. |
+| `delete_tenant(project_ref, slug)` | `void` | Rollback: elimina subscriptions, sources y endpoints del tenant por nombre exacto. Nunca el proyecto. |
 | `health()` | `HealthResult` | Consulta `/health`. |
 
 El adaptador crea recursos solo para los canales seleccionados en `tenant_channels`.
+
+Convoy ignora el nombre al filtrar sus listas, así que cada `ensure` recorre todas las páginas y compara el
+nombre exacto. Tomar el primer resultado modificaría recursos de otro tenant.
 
 ## `N8nAdapter`
 
 | Método | Resultado | Notas |
 |---|---|---|
-| `capabilities()` | `N8nCapabilities` | Informa si la instancia expone proyectos. Si no, el provisioning falla con `N8N_PROJECTS_UNAVAILABLE`. |
-| `ensure_project(tenant)` | `ExternalRef` | Proyecto `tenant-<slug>`. |
-| `ensure_workflow(project_ref, channel, template)` | `ExternalRef` | Clona una plantilla versionada del registro y la asocia al proyecto. |
-| `delete_project(project_ref)` | `void` | Elimina el proyecto y sus workflows en el rollback. |
+| `ensure_credential(tenant)` | `ExternalRef` | Credencial `medusa-<slug>`, una por tenant. |
+| `ensure_workflow(channel, template, credential_ref)` | `ExternalRef` | Clona una plantilla versionada, `<slug>-<channel>-workflow`, y la activa. |
+| `delete_tenant(slug)` | `void` | Rollback: despublica y elimina los workflows y la credencial del tenant por nombre exacto. |
 | `health()` | `HealthResult` | Consulta `/healthz`. |
 
 El registro de plantillas se lee de `automation/n8n/templates/{channel}`. El contenido funcional de
@@ -103,8 +106,8 @@ Traefik para `{slug}.{platform_domain}`. El adaptador nunca recibe el valor de u
 campo que se registre.
 
 Los roles `admin`, `write` y `read` y el flag `must_change_password` forman parte de la extensión de
-usuarios de `apps/medusa-tenant`. La contraseña temporal se guarda como secreto referenciado; su
-entrega al usuario inicial corresponde al Panel Admin (SPEC-005).
+usuarios de `apps/medusa-tenant`. El alta les pone una contraseña al azar
+que nadie recibe ni se guarda; la que se entrega la genera el Panel Admin (SPEC-005).
 
 ## `DockerRuntime`
 
@@ -128,7 +131,8 @@ al socket de Docker; solo el worker lo monta.
 | `health()` | `HealthResult` | Verificación del gestor de secretos. |
 
 Nombres de secretos previstos: `tenant_db_password`, `medusa_jwt_secret`, `medusa_cookie_secret`,
-`keygate_license_key` y `initial_user_password:<external_user_id>`. Las referencias se persisten en
+`keygate_license_key`, `notifications_gateway_token` y `tracking_link_secret`. Las contraseñas de los usuarios
+iniciales no se guardan. Las referencias se persisten en
 `secret_references`; los valores no.
 
 ## `HealthProbe`
@@ -141,6 +145,17 @@ Nombres de secretos previstos: `tenant_db_password`, `medusa_jwt_secret`, `medus
 Los resultados se registran en `tenant_health_checks`. Un componente `unhealthy` impide pasar el
 tenant a `active` y dispara el rollback.
 
+## Paso `notifications_setup` (SPEC-004)
+
+Se ejecuta después de `initial_users` y antes de `health_check`:
+
+1. Registra el hash de `notifications_gateway_token` en `notification_tenants`.
+2. Publica en Traefik la página de seguimiento y las rutas públicas del tenant.
+
+`prepare_secrets` genera `notifications_gateway_token` y `tracking_link_secret`, y `medusa_instance` los
+inyecta como `NOTIFICATIONS_GATEWAY_TOKEN` y `TRACKING_LINK_SECRET`. El contenedor no recibe la clave de
+Novu. El rollback borra las integraciones del tenant en Novu, revoca su token y retira sus rutas.
+
 ## Errores de provisioning
 
 Los códigos se registran en `provisioning_attempts.error_code` y en el paso fallido. Ejemplos:
@@ -149,8 +164,7 @@ Los códigos se registran en `provisioning_attempts.error_code` y en el paso fal
 |---|---|---|
 | `KEYGATE_UNAVAILABLE` | Keygate no responde o devuelve 5xx. | Sí |
 | `KEYGATE_PLAN_INVALID` | El plan no existe o no admite la operación. | No |
-| `CONVOY_PROJECT_CONFLICT` | El proyecto/owner existe con otro tenant. | No |
-| `N8N_PROJECTS_UNAVAILABLE` | La instancia no expone la capacidad de proyectos. | No |
+| `CONVOY_PROJECT_LIMIT` | La licencia de Convoy no admite más proyectos. | No |
 | `MEDUSA_MIGRATION_FAILED` | El bootstrap de Medusa falló. | No |
 | `MEDUSA_HEALTH_TIMEOUT` | El tenant no llegó a health en el timeout. | Sí |
 | `DOCKER_RUNTIME_ERROR` | Error del motor Docker. | Sí/No según causa |

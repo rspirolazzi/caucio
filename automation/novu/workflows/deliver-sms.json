@@ -1,0 +1,47 @@
+{
+  "workflowId": "deliver-sms",
+  "name": "Deliver SMS",
+  "description": "Managed by automation/novu/bootstrap.py. Content and channel are decided by the tenant.",
+  "tags": [
+    "platform"
+  ],
+  "active": true,
+  "validatePayload": true,
+  "payloadSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "body"
+    ],
+    "properties": {
+      "subject": {
+        "type": "string"
+      },
+      "body": {
+        "type": "string"
+      },
+      "action_url": {
+        "type": "string"
+      }
+    }
+  },
+  "preferences": {
+    "user": null,
+    "workflow": {
+      "all": {
+        "enabled": true,
+        "readOnly": true
+      },
+      "channels": {}
+    }
+  },
+  "steps": [
+    {
+      "name": "Deliver SMS",
+      "type": "sms",
+      "controlValues": {
+        "body": "{{payload.body}}"
+      }
+    }
+  ]
+}

@@ -1,0 +1,282 @@
+openapi: 3.0.3
+info:
+  title: Admin Tenant License API
+  version: 1.0.0
+  description: |
+    Plan, suspensión y reactivación de un tenant. Requiere el permiso `platform_admin`.
+    Las reglas y los pasos están en license-operations.md. Los errores usan
+    `application/problem+json`, como el resto de la API administrativa.
+servers:
+  - url: /
+security:
+  - bearerAuth: []
+paths:
+  /admin/tenants/{tenant_id}/license:
+    parameters:
+      - $ref: '#/components/parameters/TenantId'
+    get:
+      operationId: getTenantLicense
+      summary: Consultar plan, uso del límite, licencia y operación en curso
+      responses:
+        '200':
+          description: Responde también si Keygate no está disponible.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/License' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /admin/tenants/{tenant_id}/suspend:
+    parameters:
+      - $ref: '#/components/parameters/TenantId'
+    post:
+      operationId: suspendTenant
+      summary: Suspender un tenant
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [reason]
+              properties:
+                reason: { type: string, minLength: 3, maxLength: 500 }
+      responses:
+        '200': { $ref: '#/components/responses/Unchanged' }
+        '202': { $ref: '#/components/responses/Accepted' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Invalid' }
+  /admin/tenants/{tenant_id}/reactivate:
+    parameters:
+      - $ref: '#/components/parameters/TenantId'
+    post:
+      operationId: reactivateTenant
+      summary: Reactivar un tenant suspendido
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                reason: { type: string, minLength: 3, maxLength: 500 }
+      responses:
+        '200': { $ref: '#/components/responses/Unchanged' }
+        '202': { $ref: '#/components/responses/Accepted' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Invalid' }
+  /admin/tenants/{tenant_id}/plan:
+    parameters:
+      - $ref: '#/components/parameters/TenantId'
+    put:
+      operationId: changeTenantPlan
+      summary: Cambiar el plan de un tenant
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [plan_code]
+              properties:
+                plan_code: { type: string, minLength: 1, maxLength: 64, example: pro }
+                expected_plan_code:
+                  type: string
+                  minLength: 1
+                  maxLength: 64
+                  description: El plan que veía el operador. Si ya es otro, responde `409 STALE_DATA`.
+      responses:
+        '200':
+          description: Plan aplicado, o sin cambios si ya era el vigente.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/License' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Invalid' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /admin/tenants/{tenant_id}/license-operations/{operation_id}:
+    parameters:
+      - $ref: '#/components/parameters/TenantId'
+      - $ref: '#/components/parameters/OperationId'
+    get:
+      operationId: getLicenseOperation
+      summary: Consultar los pasos de una operación
+      responses:
+        '200':
+          description: Operación.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Operation' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /admin/tenants/{tenant_id}/license-operations/{operation_id}/retry:
+    parameters:
+      - $ref: '#/components/parameters/TenantId'
+      - $ref: '#/components/parameters/OperationId'
+    post:
+      operationId: retryLicenseOperation
+      summary: Reintentar los pasos pendientes de una operación incompleta
+      responses:
+        '202': { $ref: '#/components/responses/Accepted' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /admin/tenants/{tenant_id}/license-audit:
+    parameters:
+      - $ref: '#/components/parameters/TenantId'
+    get:
+      operationId: listLicenseAudit
+      summary: Listar el historial de licencia, del más nuevo al más viejo
+      parameters:
+        - { name: cursor, in: query, schema: { type: string } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
+      responses:
+        '200':
+          description: Página del historial.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, next_cursor]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/AuditEntry' }
+                  next_cursor: { type: string, nullable: true }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/Invalid' }
+components:
+  securitySchemes:
+    bearerAuth: { type: http, scheme: bearer, bearerFormat: JWT }
+  parameters:
+    TenantId:
+      { name: tenant_id, in: path, required: true, schema: { type: string, format: uuid } }
+    OperationId:
+      { name: operation_id, in: path, required: true, schema: { type: string, format: uuid } }
+  responses:
+    Accepted:
+      description: Operación en curso. Su avance se consulta con `Location`.
+      headers:
+        Location: { schema: { type: string } }
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Operation' }
+    Unchanged:
+      description: El tenant ya tenía ese estado. No produce efectos.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/License' }
+    NotFound:
+      description: "`TENANT_NOT_FOUND` o `LICENSE_OPERATION_NOT_FOUND`"
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Conflict:
+      description: |
+        `INVALID_TENANT_STATUS`, `LICENSE_OPERATION_IN_PROGRESS`, `LICENSE_OPERATION_INCOMPLETE`,
+        `LICENSE_OPERATION_NOT_RETRYABLE`, `LICENSE_REVOKED`, `LICENSE_MISSING` o
+        `PLAN_SOURCE_LIMIT_EXCEEDED`
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Invalid:
+      description: "`VALIDATION_ERROR` o `PLAN_NOT_FOUND`"
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Unavailable:
+      description: "`LICENSE_SERVICE_UNAVAILABLE` o `PLAN_LIMIT_MISSING`. La plataforma no guardó cambios."
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+  schemas:
+    License:
+      type: object
+      required:
+        [tenant_id, tenant_status, plan_code, max_sources, enabled_sources, license, mismatches, current_operation]
+      properties:
+        tenant_id: { type: string, format: uuid }
+        tenant_status:
+          type: string
+          enum: [provisioning, active, provisioning_failed, suspending, suspended, reactivating]
+        plan_code: { type: string, example: starter }
+        max_sources: { type: integer, nullable: true, minimum: 0 }
+        enabled_sources: { type: integer, minimum: 0 }
+        license:
+          type: object
+          description: Lectura de Keygate en el momento. Nunca incluye la clave.
+          required: [status, plan_code, checked_at]
+          properties:
+            status:
+              type: string
+              enum: [active, suspended, revoked, expired, canceled, other, missing, unavailable]
+            plan_code: { type: string, nullable: true }
+            checked_at: { type: string, format: date-time }
+        mismatches:
+          type: array
+          items: { type: string, enum: [license_status, license_plan, license_missing] }
+        current_operation:
+          nullable: true
+          allOf:
+            - $ref: '#/components/schemas/Operation'
+    Operation:
+      type: object
+      required: [operation_id, tenant_id, action, status, requested_by, created_at, steps]
+      properties:
+        operation_id: { type: string, format: uuid }
+        tenant_id: { type: string, format: uuid }
+        action: { type: string, enum: [suspend, reactivate] }
+        status: { type: string, enum: [queued, running, incomplete, succeeded] }
+        reason: { type: string, nullable: true }
+        requested_by: { type: string }
+        created_at: { type: string, format: date-time }
+        finished_at: { type: string, format: date-time, nullable: true }
+        steps:
+          type: array
+          items:
+            type: object
+            required: [step_key, status, attempts]
+            properties:
+              step_key:
+                type: string
+                enum: [keygate_license, ingress_routes, convoy_endpoints, n8n_workflows, medusa_access, health_check]
+              status: { type: string, enum: [pending, succeeded, failed] }
+              attempts: { type: integer, minimum: 0 }
+              error_code: { type: string, nullable: true }
+              finished_at: { type: string, format: date-time, nullable: true }
+    AuditEntry:
+      type: object
+      required: [id, action, outcome, actor, occurred_at, details]
+      properties:
+        id: { type: string, format: uuid }
+        operation_id: { type: string, format: uuid, nullable: true }
+        action: { type: string, enum: [issue, suspend, reactivate, change_plan, revoke] }
+        outcome: { type: string, enum: [requested, succeeded, incomplete, rejected, failed] }
+        actor: { type: string }
+        reason: { type: string, nullable: true }
+        occurred_at: { type: string, format: date-time }
+        details:
+          type: object
+          additionalProperties: false
+          properties:
+            from_plan: { type: string }
+            to_plan: { type: string }
+            failed_steps: { type: array, items: { type: string } }
+            error_code: { type: string }
+            excess_sources: { type: integer }
+    Problem:
+      type: object
+      required: [type, title, status, detail, code]
+      properties:
+        type: { type: string }
+        title: { type: string }
+        status: { type: integer }
+        detail: { type: string }
+        code: { type: string }
+        errors:
+          type: array
+          description: |
+            En `PLAN_SOURCE_LIMIT_EXCEEDED`, un elemento con `limit`, `requested` y `excess`.
+          items: { type: object }

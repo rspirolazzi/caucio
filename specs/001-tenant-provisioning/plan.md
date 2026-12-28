@@ -79,7 +79,7 @@ tenants es bajo.
 | II. Compartir lo stateless, aislar lo stateful | El control plane (`admin-fastapi`/`admin-worker`), Keygate, Convoy y n8n son globales; el backend Medusa y su base son por tenant. | PASS |
 | III. Verdad del estado en Medusa | n8n solo se provisiona con workflows plantilla y no guarda estado del pedido; el runtime Medusa es el OMS del tenant. | PASS |
 | IV. Idempotencia atómica en base de datos | Constraints únicos en `tenants.slug`, `provisioning_attempts.idempotency_key` y claves de recurso; adaptadores `ensure`/find-or-create; rollback idempotente. | PASS |
-| V. Propiedad exclusiva de n8n | El operador crea el proyecto y clona plantillas; el cliente no recibe acceso ni credenciales de n8n. | PASS |
+| V. Propiedad exclusiva de n8n | El operador clona plantillas por tenant y canal; el cliente no recibe acceso ni credenciales de n8n. | PASS |
 | VI. Baja por impago reversible | No se implementa suspensión ni borrado de tenants en esta funcionalidad; el rollback solo elimina recursos creados en un intento fallido. | PASS |
 | VII. Idioma | Código, tablas, rutas, payloads, errores y logs en inglés; documentación y mensajes funcionales en español; strings de UI futuros vía i18n. | PASS |
 | VIII. Gestión de secretos | `SecretStore` abstracto; Docker secrets en MVP; valores generados por tenant (DB, JWT, cookie, licencia, contraseña temporal) nunca en la base de plataforma ni en logs; `.env.example` versionado y `.env` ignorado. | PASS |

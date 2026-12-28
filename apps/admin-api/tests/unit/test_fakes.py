@@ -38,3 +38,31 @@ async def test_fake_stack_supports_latency_failure_and_duplicates() -> None:
     failing = build_fake_stack("keygate_customer")
     with pytest.raises(IntegrationError):
         await failing.keygate.ensure_customer(ctx)
+
+
+@pytest.mark.asyncio
+async def test_fake_stack_supports_suspension() -> None:
+    stack = build_fake_stack()
+    ctx = _context()
+    ref = (await stack.keygate.ensure_license(await stack.keygate.ensure_customer(ctx), ctx)).ref
+    stack.state.failures.add("keygate_suspend")
+    with pytest.raises(IntegrationError):
+        await stack.keygate.suspend_license(ref)
+    stack.state.failures.clear()
+    for _ in range(2):
+        await stack.keygate.suspend_license(ref)
+    await stack.keygate.change_plan(ref, await stack.keygate.get_plan("pro"))
+    state = await stack.keygate.get_license(ref)
+    assert (state.status, state.plan_code, state.max_sources) == ("suspended", "pro", 5)
+    await stack.keygate.reinstate_license(ref)
+    assert (await stack.keygate.get_license(ref)).usable
+    await stack.keygate.revoke_license(ref)
+    with pytest.raises(IntegrationError) as exc:
+        await stack.keygate.reinstate_license(ref)
+    assert exc.value.code == "KEYGATE_LICENSE_REVOKED"
+
+    workflow = await stack.n8n.ensure_workflow(Channel.RAPPI, ctx)
+    await stack.n8n.deactivate_workflow(workflow)
+    assert stack.state.inactive_workflows == {workflow.external_id}
+    await stack.n8n.ensure_workflow(Channel.RAPPI, ctx)
+    assert stack.state.inactive_workflows == set()

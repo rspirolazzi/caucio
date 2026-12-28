@@ -75,6 +75,15 @@ async function loadDefinitions(
   return result.rows as DefinitionRow[]
 }
 
+/** Label of every state of one catalog version, by code. */
+export async function loadStateLabels(
+  client: PoolClient | Pool,
+  version: number
+): Promise<Map<string, string>> {
+  const rows = await loadDefinitions(client, version)
+  return new Map(rows.map((row, index) => [row.code, toStateDefinition(row, index).label]))
+}
+
 async function loadTransitions(
   client: PoolClient | Pool,
   version: number

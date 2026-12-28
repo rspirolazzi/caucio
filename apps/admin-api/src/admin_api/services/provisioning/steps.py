@@ -23,7 +23,7 @@ def build_step_plan(channels: list[Channel]) -> list[StepSpec]:
         ("keygate_customer", None),
         ("keygate_license", None),
         ("convoy_project", None),
-        ("n8n_project", None),
+        ("n8n_credential", None),
     ]
     specs.extend((f"n8n_workflow:{channel.value}", channel) for channel in channels)
     specs.extend((f"convoy_endpoint:{channel.value}", channel) for channel in channels)
@@ -35,6 +35,7 @@ def build_step_plan(channels: list[Channel]) -> list[StepSpec]:
             ("medusa_bootstrap", None),
             ("order_state_catalog", None),
             ("initial_users", None),
+            ("notifications_setup", None),
             ("health_check", None),
             ("activate_tenant", None),
         ]

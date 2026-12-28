@@ -22,11 +22,7 @@ async def test_exhausted_delivery_is_visible_and_recovered_event_creates_one_ord
     config = await get_source_config(db_session, result.tenant.id, Channel.RAPPI)
     assert config is not None
     assert config.retry_policy == get_channel_profile(Channel.RAPPI).retry_policy
-    project = next(
-        item
-        for item in fake_stack.state.convoy_projects.values()
-        if item["id"] == config.convoy_project_id
-    )
+    project = fake_stack.state.convoy
     project["events"] = [
         {
             "id": "evt-exhausted",
@@ -42,6 +38,7 @@ async def test_exhausted_delivery_is_visible_and_recovered_event_creates_one_ord
     project["event_deliveries"] = [
         {
             "id": "del-exhausted",
+            "endpoint_id": config.endpoint_id,
             "event_id": "evt-exhausted",
             "status": "failed",
             "num_trials": 5,
@@ -51,6 +48,7 @@ async def test_exhausted_delivery_is_visible_and_recovered_event_creates_one_ord
         },
         {
             "id": "del-recovered",
+            "endpoint_id": config.endpoint_id,
             "event_id": "evt-recovered",
             "status": "success",
             "num_trials": 3,

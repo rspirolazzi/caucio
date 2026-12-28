@@ -17,6 +17,11 @@ class IntegrationError(Exception):
         self.transient = transient
 
 
+def medusa_internal_url(slug: str) -> str:
+    """Address of a tenant's Medusa inside the platform network."""
+    return f"http://medusa-backend-{slug}:9000"
+
+
 @dataclass(frozen=True)
 class ProvisioningContext:
     tenant_id: uuid.UUID
@@ -27,7 +32,6 @@ class ProvisioningContext:
     plan_code: str
     channels: tuple[Channel, ...]
     platform_domain: str
-    contact_email: str = ""
 
 
 @dataclass(frozen=True)
@@ -40,6 +44,22 @@ class ExternalRef:
 class LicenseResult:
     ref: ExternalRef
     license_key: str
+
+
+@dataclass(frozen=True)
+class PlanInfo:
+    code: str
+    external_id: str
+    # None if the plan has no valid limit. It never means unlimited.
+    max_sources: int | None
+
+
+@dataclass(frozen=True)
+class LicenseState:
+    status: str
+    plan_code: str | None
+    max_sources: int | None
+    usable: bool
 
 
 @dataclass(frozen=True)
@@ -81,7 +101,6 @@ class UserResult:
     external_id: str
     email: str
     role: PanelUserRole
-    temporary_password: str
 
 
 class KeygateAdapter(Protocol):
@@ -91,6 +110,18 @@ class KeygateAdapter(Protocol):
         self, customer_ref: ExternalRef, ctx: ProvisioningContext
     ) -> LicenseResult: ...
 
+    async def list_plans(self) -> list[PlanInfo]: ...
+
+    async def get_plan(self, plan_code: str) -> PlanInfo: ...
+
+    async def get_license(self, license_ref: ExternalRef) -> LicenseState | None: ...
+
+    async def suspend_license(self, license_ref: ExternalRef) -> None: ...
+
+    async def reinstate_license(self, license_ref: ExternalRef) -> None: ...
+
+    async def change_plan(self, license_ref: ExternalRef, plan: PlanInfo) -> None: ...
+
     async def revoke_license(self, license_ref: ExternalRef) -> None: ...
 
     async def delete_customer(self, customer_ref: ExternalRef) -> None: ...
@@ -99,7 +130,7 @@ class KeygateAdapter(Protocol):
 
 
 class ConvoyAdapter(Protocol):
-    async def ensure_project(self, ctx: ProvisioningContext) -> ExternalRef: ...
+    async def ensure_project(self) -> ExternalRef: ...
 
     async def ensure_endpoint(
         self,
@@ -109,7 +140,6 @@ class ConvoyAdapter(Protocol):
         ctx: ProvisioningContext,
         webhook_url: str,
         endpoint_secret: str,
-        project_token: str | None = None,
     ) -> ExternalRef: ...
 
     async def ensure_source(
@@ -120,7 +150,6 @@ class ConvoyAdapter(Protocol):
         ctx: ProvisioningContext,
         profile: Any,
         hmac_secret: str | None = None,
-        project_token: str | None = None,
     ) -> ExternalRef: ...
 
     async def update_source(
@@ -130,7 +159,6 @@ class ConvoyAdapter(Protocol):
         *,
         profile: Any,
         hmac_secret: str,
-        project_token: str | None = None,
     ) -> None: ...
 
     async def ensure_subscription(
@@ -142,34 +170,34 @@ class ConvoyAdapter(Protocol):
         *,
         ctx: ProvisioningContext,
         retry_policy: dict[str, Any] | None = None,
-        project_token: str | None = None,
     ) -> ExternalRef: ...
 
-    async def delete_project(
-        self, project_ref: ExternalRef, *, project_token: str | None = None
+    async def pause_endpoint(self, project_ref: ExternalRef, endpoint_id: str) -> None: ...
+
+    async def activate_endpoint(self, project_ref: ExternalRef, endpoint_id: str) -> None: ...
+
+    async def delete_tenant(self, project_ref: ExternalRef, slug: str) -> None: ...
+
+    async def delete_channel(
+        self, project_ref: ExternalRef, slug: str, channel: Channel
     ) -> None: ...
+
+    async def list_events(self, project_id: str, *, source_id: str) -> list[dict[str, Any]]: ...
+
+    async def list_event_deliveries(
+        self, project_id: str, *, endpoint_id: str, params: dict[str, Any] | None = None
+    ) -> list[dict[str, Any]]: ...
 
     async def health(self) -> HealthResult: ...
 
 
 class N8nAdapter(Protocol):
-    async def capabilities(self) -> bool: ...
-
-    async def ensure_project(self, ctx: ProvisioningContext) -> ExternalRef: ...
-
     async def ensure_credential(
-        self,
-        project_ref: ExternalRef,
-        ctx: ProvisioningContext,
-        *,
-        name: str,
-        header_name: str,
-        token: str,
+        self, ctx: ProvisioningContext, *, header_name: str, token: str
     ) -> ExternalRef: ...
 
     async def ensure_workflow(
         self,
-        project_ref: ExternalRef,
         channel: Channel,
         ctx: ProvisioningContext,
         *,
@@ -179,7 +207,11 @@ class N8nAdapter(Protocol):
 
     async def activate_workflow(self, workflow_ref: ExternalRef) -> None: ...
 
-    async def delete_project(self, project_ref: ExternalRef) -> None: ...
+    async def deactivate_workflow(self, workflow_ref: ExternalRef) -> None: ...
+
+    async def delete_channel(self, slug: str, channel: Channel) -> None: ...
+
+    async def delete_tenant(self, slug: str) -> None: ...
 
     async def health(self) -> HealthResult: ...
 
@@ -199,6 +231,12 @@ class PostgresAdmin(Protocol):
 class DockerRuntime(Protocol):
     async def ensure_container(self, spec: ContainerSpec) -> ExternalRef: ...
 
+    async def replace_container(self, spec: ContainerSpec) -> ExternalRef: ...
+
+    async def confirm_replacement(self, name: str) -> None: ...
+
+    async def restore_previous(self, name: str) -> None: ...
+
     async def remove_container(self, name: str) -> None: ...
 
     async def get_container_status(self, name: str) -> str: ...
@@ -213,6 +251,7 @@ class MedusaAdapter(Protocol):
         runtime_spec: ContainerSpec,
         *,
         internal_token: str | None = None,
+        replace_existing: bool = False,
     ) -> ExternalRef: ...
 
     async def run_bootstrap(self, instance_ref: ExternalRef) -> None: ...
@@ -226,6 +265,30 @@ class MedusaAdapter(Protocol):
     ) -> None: ...
 
     async def delete_instance(self, instance_ref: ExternalRef) -> None: ...
+
+    async def list_panel_users(
+        self, instance_ref: ExternalRef, *, internal_token: str | None = None
+    ) -> list[dict[str, Any]]: ...
+
+    async def set_merchant_name(
+        self, instance_ref: ExternalRef, name: str, *, internal_token: str | None = None
+    ) -> None: ...
+
+    async def is_suspended(
+        self, instance_ref: ExternalRef, *, internal_token: str | None = None
+    ) -> bool: ...
+
+    async def set_suspended(
+        self, instance_ref: ExternalRef, suspended: bool, *, internal_token: str | None = None
+    ) -> None: ...
+
+    async def report_ingestion_failure(
+        self,
+        instance_ref: ExternalRef,
+        payload: dict[str, Any],
+        *,
+        internal_token: str | None = None,
+    ) -> None: ...
 
     async def health(self, instance_ref: ExternalRef) -> HealthResult: ...
 

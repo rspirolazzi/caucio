@@ -1,9 +1,8 @@
 from __future__ import annotations
 
 import uuid
-from typing import Any, Literal
 
-from sqlalchemy import select
+from sqlalchemy import and_, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -12,6 +11,7 @@ from admin_api.domain.channels import Channel
 from admin_api.domain.ingestion import ChannelSourceConfig
 from admin_api.domain.provisioning import (
     CleanupStatus,
+    HealthComponent,
     ProvisioningAttempt,
     ProvisioningStep,
     ResourceStatus,
@@ -25,7 +25,6 @@ from admin_api.schemas.tenants import (
     CleanupInfo,
     ComponentReferences,
     HealthCheck,
-    PanelUserSummary,
     ProvisioningAttemptDetail,
     ProvisioningAttemptList,
     ProvisioningAttemptSummary,
@@ -65,18 +64,14 @@ def _attempt_summary(attempt: ProvisioningAttempt) -> ProvisioningAttemptSummary
     )
 
 
-def _health(check: TenantHealthCheck | None) -> list[HealthCheck]:
-    if check is None:
-        return []
-    return [
-        HealthCheck(
-            component=check.component.value,
-            status=check.status.value,
-            checked_at=check.checked_at,
-            latency_ms=check.latency_ms,
-            error_code=check.error_code,
-        )
-    ]
+def health_check_view(check: TenantHealthCheck) -> HealthCheck:
+    return HealthCheck(
+        component=check.component.value,
+        status=check.status.value,
+        checked_at=check.checked_at,
+        latency_ms=check.latency_ms,
+        error_code=check.error_code,
+    )
 
 
 async def _source_config_map(
@@ -112,6 +107,11 @@ def _tenant_summary(
                 ),
                 ingestion_status=(
                     configs[channel.channel].status
+                    if channel.channel in configs
+                    else None
+                ),
+                template_version=(
+                    configs[channel.channel].template_version
                     if channel.channel in configs
                     else None
                 ),
@@ -169,53 +169,35 @@ def _references(resources: list[TenantResource]) -> ComponentReferences:
         keygate_customer_id=external(ResourceType.KEYGATE_CUSTOMER),
         keygate_license_id=external(ResourceType.KEYGATE_LICENSE),
         convoy_project_id=external(ResourceType.CONVOY_PROJECT),
-        n8n_project_id=external(ResourceType.N8N_PROJECT),
+        n8n_credential_id=external(ResourceType.N8N_CREDENTIAL),
         medusa_instance_id=external(ResourceType.MEDUSA_INSTANCE),
         medusa_database_name=database_name,
         redis_db_index=redis_index,
     )
 
 
-def _panel_users(resources: list[TenantResource]) -> list[PanelUserSummary]:
-    users: list[PanelUserSummary] = []
-    for resource in resources:
-        if resource.resource_type != ResourceType.PANEL_USER:
-            continue
-        metadata: dict[str, Any] = resource.resource_metadata or {}
-        email = metadata.get("email")
-        role = metadata.get("role")
-        if not email or not role:
-            continue
-        user_status: Literal["pending", "active", "removed"]
-        if resource.status == ResourceStatus.DELETED:
-            user_status = "removed"
-        elif resource.status == ResourceStatus.READY:
-            user_status = "active"
-        else:
-            user_status = "pending"
-        users.append(PanelUserSummary(email=str(email), role=role, status=user_status))
-    return users
-
-
-async def _health_checks(session: AsyncSession, tenant_id: uuid.UUID) -> list[HealthCheck]:
-    result = await session.execute(
-        select(TenantHealthCheck)
-        .where(TenantHealthCheck.tenant_id == tenant_id)
-        .order_by(TenantHealthCheck.checked_at.desc())
-    )
-    latest: dict[str, TenantHealthCheck] = {}
-    for check in result.scalars().all():
-        latest.setdefault(check.component.value, check)
-    return [
-        HealthCheck(
-            component=check.component.value,
-            status=check.status.value,
-            checked_at=check.checked_at,
-            latency_ms=check.latency_ms,
-            error_code=check.error_code,
+async def _last_health_checks(session: AsyncSession, tenant_id: uuid.UUID) -> list[HealthCheck]:
+    """The last one of each component. The older ones stay in the table and are not read."""
+    order = (
+        func.row_number()
+        .over(
+            partition_by=TenantHealthCheck.component,
+            order_by=(TenantHealthCheck.checked_at.desc(), TenantHealthCheck.id.desc()),
         )
-        for check in latest.values()
-    ]
+        .label("position")
+    )
+    ranked = (
+        select(TenantHealthCheck.id, order)
+        .where(TenantHealthCheck.tenant_id == tenant_id)
+        .subquery()
+    )
+    result = await session.scalars(
+        select(TenantHealthCheck).join(
+            ranked, and_(ranked.c.id == TenantHealthCheck.id, ranked.c.position == 1)
+        )
+    )
+    checks = {check.component: check for check in result}
+    return [health_check_view(checks[item]) for item in HealthComponent if item in checks]
 
 
 async def load_tenant_summary(session: AsyncSession, tenant_id: uuid.UUID) -> TenantSummary:
@@ -232,8 +214,7 @@ async def load_tenant_detail(session: AsyncSession, tenant_id: uuid.UUID) -> Ten
     return TenantDetail(
         **base.model_dump(),
         component_references=_references(resources),
-        panel_users=_panel_users(resources),
-        health=await _health_checks(session, tenant_id),
+        health=await _last_health_checks(session, tenant_id),
     )
 
 
@@ -301,16 +282,7 @@ async def load_attempt_detail(
         .where(TenantHealthCheck.attempt_id == attempt_id)
         .order_by(TenantHealthCheck.checked_at.asc())
     )
-    health_checks = [
-        HealthCheck(
-            component=check.component.value,
-            status=check.status.value,
-            checked_at=check.checked_at,
-            latency_ms=check.latency_ms,
-            error_code=check.error_code,
-        )
-        for check in health_rows.scalars().all()
-    ]
+    health_checks = [health_check_view(check) for check in health_rows.scalars()]
 
     summary = _attempt_summary(attempt)
     return ProvisioningAttemptDetail(

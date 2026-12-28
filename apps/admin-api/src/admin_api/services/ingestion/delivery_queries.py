@@ -28,39 +28,17 @@ from admin_api.schemas.ingestion import (
     WebhookMetric,
     WebhookMetricsResponse,
 )
+from admin_api.services.licensing.resources import source_configs
 
 
 async def _source_configs(
     session: AsyncSession, tenant_id: uuid.UUID, channel: Channel | None
 ) -> list[ChannelSourceConfig]:
-    statement = select(ChannelSourceConfig).where(
-        ChannelSourceConfig.tenant_id == tenant_id
-    )
-    if channel is not None:
-        statement = statement.where(ChannelSourceConfig.channel == channel)
-    result = await session.execute(statement)
-    return list(result.scalars().all())
-
-
-async def _project_token(
-    session: AsyncSession, tenant_id: uuid.UUID, stack: Any
-) -> str | None:
-    result = await session.execute(
-        select(SecretReference)
-        .where(
-            SecretReference.tenant_id == tenant_id,
-            SecretReference.secret_name == "convoy_project_api_key",
-            SecretReference.status == "active",
-        )
-        .order_by(SecretReference.created_at.desc())
-    )
-    row = result.scalars().first()
-    if row is None:
-        return None
-    try:
-        return await stack.secret_store.read(row.store_reference)
-    except IntegrationError:
-        return None
+    return [
+        config
+        for config in await source_configs(session, tenant_id)
+        if channel is None or config.channel == channel
+    ]
 
 
 async def webhook_metrics(
@@ -79,13 +57,12 @@ async def webhook_metrics(
     if end.tzinfo is None:
         end = end.replace(tzinfo=UTC)
     items: list[WebhookMetric] = []
-    project_token = await _project_token(session, tenant_id, stack)
     for config in await _source_configs(session, tenant_id, channel):
         events = await stack.convoy.list_events(
-            config.convoy_project_id, project_token=project_token
+            config.convoy_project_id, source_id=config.source_id
         )
         deliveries = await stack.convoy.list_event_deliveries(
-            config.convoy_project_id, project_token=project_token
+            config.convoy_project_id, endpoint_id=config.endpoint_id
         )
         items.append(
             metrics_for_channel(
@@ -125,13 +102,12 @@ async def webhook_deliveries(
         except ValueError:
             offset = 0
     items: list[Any] = []
-    project_token = await _project_token(session, tenant_id, stack)
     for config in await _source_configs(session, tenant_id, channel):
         events = await stack.convoy.list_events(
-            config.convoy_project_id, project_token=project_token
+            config.convoy_project_id, source_id=config.source_id
         )
         deliveries = await stack.convoy.list_event_deliveries(
-            config.convoy_project_id, project_token=project_token
+            config.convoy_project_id, endpoint_id=config.endpoint_id
         )
         items.extend(
             deliveries_for_channel(

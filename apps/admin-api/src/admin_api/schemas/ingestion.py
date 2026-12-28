@@ -42,6 +42,10 @@ class ChannelSourceConfigRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
     hmac_secret: str = Field(min_length=1)
+    expected_configured_at: datetime | None = Field(
+        default=None,
+        description="The date that the operator was seeing. It is only checked if it is sent.",
+    )
 
 
 class WebhookMetric(BaseModel):

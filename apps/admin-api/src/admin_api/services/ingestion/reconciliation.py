@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager
 from typing import Any
 
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from admin_api.core.config import Settings
 from admin_api.domain.channels import Channel
@@ -12,16 +14,20 @@ from admin_api.domain.ingestion import ChannelSourceConfig, SourceConfigStatus
 from admin_api.domain.provisioning import (
     ProvisioningAttempt,
     ResourceType,
-    SecretReference,
 )
 from admin_api.domain.tenant import Tenant, TenantStatus
 from admin_api.integrations.protocols import ExternalRef, IntegrationError, ProvisioningContext
+from admin_api.services.channels.queries import unfinished_changes
 from admin_api.services.ingestion.channel_profiles import get_channel_profile
 from admin_api.services.ingestion.source_config import (
     ensure_source_config,
     get_source_config,
 )
+from admin_api.services.licensing.locks import tenant_lock
+from admin_api.services.licensing.operations import TRANSITIONAL
+from admin_api.services.notifications.lifecycle import sync_tracking_route
 from admin_api.services.provisioning.state import (
+    endpoint_secret_name,
     ensure_secret,
     get_resource,
     get_secret_reference,
@@ -39,7 +45,7 @@ async def _latest_attempt(
     return result.scalars().first()
 
 
-def _context(tenant: Tenant, attempt: ProvisioningAttempt) -> ProvisioningContext:
+def tenant_context(tenant: Tenant, attempt: ProvisioningAttempt) -> ProvisioningContext:
     return ProvisioningContext(
         tenant_id=tenant.id,
         attempt_id=attempt.id,
@@ -70,27 +76,6 @@ async def _read_secret(
         return None
 
 
-async def _project_token(
-    session: AsyncSession, tenant_id: uuid.UUID, stack: Any
-) -> str | None:
-    result = await session.execute(
-        select(SecretReference)
-        .where(
-            SecretReference.tenant_id == tenant_id,
-            SecretReference.secret_name == "convoy_project_api_key",
-            SecretReference.status == "active",
-        )
-        .order_by(SecretReference.created_at.desc())
-    )
-    row = result.scalars().first()
-    if row is None:
-        return None
-    try:
-        return await stack.secret_store.read(row.store_reference)
-    except IntegrationError:
-        return None
-
-
 async def reconcile_routes(
     session: AsyncSession, *, tenant: Tenant, stack: Any
 ) -> int:
@@ -113,7 +98,35 @@ async def reconcile_routes(
         else:
             await stack.traefik.delete_route(config.route_name)
         changed += 1
+    await sync_tracking_route(session, tenant=tenant, stack=stack)
     return changed
+
+
+@asynccontextmanager
+async def _exclusive_tenant(
+    session: AsyncSession, tenant_id: uuid.UUID
+) -> AsyncIterator[Tenant | None]:
+    """The tenant as it is once no license operation is changing it.
+
+    None if an operation is unfinished: it owns the routes and workflows, and what it already
+    changed must not be undone here.
+    """
+    engine = session.bind
+    assert isinstance(engine, AsyncEngine)
+    # Do not keep a transaction open while waiting.
+    await session.commit()
+    async with tenant_lock(engine, tenant_id):
+        tenant = await session.get(Tenant, tenant_id, populate_existing=True)
+        yield None if tenant is None or tenant.status in TRANSITIONAL else tenant
+
+
+async def sync_tenant_routes(session: AsyncSession, *, tenant_id: uuid.UUID, stack: Any) -> int:
+    async with _exclusive_tenant(session, tenant_id) as tenant:
+        if tenant is None:
+            return 0
+        changed = await reconcile_routes(session, tenant=tenant, stack=stack)
+        await session.commit()
+        return changed
 
 
 async def reconcile_tenant_ingestion(
@@ -123,9 +136,16 @@ async def reconcile_tenant_ingestion(
     stack: Any,
     settings: Settings,
 ) -> dict[str, int]:
-    tenant = await session.get(Tenant, tenant_id)
-    if tenant is None:
-        return {"channels": 0, "routes": 0}
+    async with _exclusive_tenant(session, tenant_id) as tenant:
+        if tenant is None:
+            return {"channels": 0, "routes": 0}
+        return await _reconcile_tenant(session, tenant=tenant, stack=stack, settings=settings)
+
+
+async def _reconcile_tenant(
+    session: AsyncSession, *, tenant: Tenant, stack: Any, settings: Settings
+) -> dict[str, int]:
+    tenant_id = tenant.id
     await reconcile_routes(session, tenant=tenant, stack=stack)
     if tenant.status != TenantStatus.ACTIVE:
         await session.commit()
@@ -133,37 +153,60 @@ async def reconcile_tenant_ingestion(
     attempt = await _latest_attempt(session, tenant_id)
     if attempt is None:
         return {"channels": 0, "routes": 0}
+    resources = await shared_resources(
+        session, tenant=tenant, attempt=attempt, stack=stack, settings=settings
+    )
+    if resources is None:
+        return {"channels": 0, "routes": 0}
+    project, credential_id = resources
+    # Their own task creates and deletes what they need.
+    changing = await unfinished_changes(session, tenant_id)
+    channels = 0
+    for channel_link in tenant.channels:
+        channel = channel_link.channel
+        if channel in changing:
+            continue
+        if credential_id or await get_source_config(session, tenant_id, channel) is None:
+            await ensure_channel(
+                session,
+                tenant=tenant,
+                attempt=attempt,
+                stack=stack,
+                settings=settings,
+                channel=channel,
+                project=project,
+                credential_id=credential_id,
+            )
+        channels += 1
+    await session.commit()
+    return {"channels": channels, "routes": 0}
+
+
+async def shared_resources(
+    session: AsyncSession,
+    *,
+    tenant: Tenant,
+    attempt: ProvisioningAttempt,
+    stack: Any,
+    settings: Settings,
+) -> tuple[ExternalRef, str | None] | None:
+    """The Convoy project and the n8n credential that every channel of the tenant uses."""
     project_row = await get_resource(
         session,
         attempt_id=attempt.id,
         resource_type=ResourceType.CONVOY_PROJECT,
         resource_key="project",
     )
-    n8n_row = await get_resource(
+    if project_row is None:
+        return None
+    project = ExternalRef(project_row.external_id or "")
+    credential_row = await get_resource(
         session,
         attempt_id=attempt.id,
-        resource_type=ResourceType.N8N_PROJECT,
-        resource_key="project",
+        resource_type=ResourceType.N8N_CREDENTIAL,
+        resource_key="credential",
     )
-    if project_row is None or n8n_row is None:
-        return {"channels": 0, "routes": 0}
-    ctx = _context(tenant, attempt)
-    project = ExternalRef(project_row.external_id or "")
-    n8n_project = ExternalRef(n8n_row.external_id or "")
-    project_token = await _project_token(session, tenant_id, stack)
-    if project_token is None:
-        maybe_project = await stack.convoy.ensure_project(ctx)
-        project_token = maybe_project.metadata.get("project_api_key")
-        if project_token:
-            await ensure_secret(
-                session,
-                tenant_id=tenant_id,
-                attempt_id=attempt.id,
-                secret_store=stack.secret_store,
-                secret_name="convoy_project_api_key",
-                value=str(project_token),
-            )
-    credential_id = (n8n_row.resource_metadata or {}).get("credential_id")
+    credential_id = credential_row.external_id if credential_row else None
     if not credential_id:
         token = await _read_secret(
             session,
@@ -173,70 +216,38 @@ async def reconcile_tenant_ingestion(
         )
         if token:
             credential = await stack.n8n.ensure_credential(
-                n8n_project,
-                ctx,
-                name=f"medusa-{tenant.slug}",
-                header_name=settings.medusa_internal_token_header,
-                token=token,
+                tenant_context(tenant, attempt), header_name=settings.medusa_internal_token_header, token=token
             )
             credential_id = credential.external_id
-    channels = 0
-    for channel_link in tenant.channels:
-        channel = channel_link.channel
-        config = await get_source_config(session, tenant_id, channel)
-        if config is not None:
-            if credential_id:
-                await _ensure_source_for_channel(
-                    session,
-                    tenant=tenant,
-                    attempt=attempt,
-                    stack=stack,
-                    settings=settings,
-                    ctx=ctx,
-                    channel=channel,
-                    project=project,
-                    n8n_project=n8n_project,
-                    project_token=project_token,
-                    credential_id=str(credential_id),
-                )
-            channels += 1
-            continue
-        await _ensure_source_for_channel(
-            session,
-            tenant=tenant,
-            attempt=attempt,
-            stack=stack,
-            settings=settings,
-            ctx=ctx,
-            channel=channel,
-            project=project,
-            n8n_project=n8n_project,
-            project_token=project_token,
-            credential_id=str(credential_id) if credential_id else None,
-        )
-        channels += 1
-    await session.commit()
-    return {"channels": channels, "routes": 0}
+    return project, str(credential_id) if credential_id else None
 
 
-async def _ensure_source_for_channel(
+def _nothing() -> None:
+    return None
+
+
+async def ensure_channel(
     session: AsyncSession,
     *,
     tenant: Tenant,
     attempt: ProvisioningAttempt,
     stack: Any,
     settings: Settings,
-    ctx: ProvisioningContext,
     channel: Channel,
     project: ExternalRef,
-    n8n_project: ExternalRef,
-    project_token: str | None,
     credential_id: str | None,
+    on_convoy: Callable[[], None] = _nothing,
+    on_save: Callable[[], None] = _nothing,
 ) -> ChannelSourceConfig:
+    """Create or repair everything that a channel needs.
+
+    The callbacks tell which part comes next, so that the caller can name the one that failed.
+    """
+    ctx = tenant_context(tenant, attempt)
     endpoint_secret = await _read_secret(
         session,
         attempt_id=attempt.id,
-        secret_name=f"convoy_endpoint_secret:{channel.value}",
+        secret_name=endpoint_secret_name(channel),
         stack=stack,
     )
     if endpoint_secret is None:
@@ -245,11 +256,10 @@ async def _ensure_source_for_channel(
             tenant_id=tenant.id,
             attempt_id=attempt.id,
             secret_store=stack.secret_store,
-            secret_name=f"convoy_endpoint_secret:{channel.value}",
+            secret_name=endpoint_secret_name(channel),
         )
         endpoint_secret = await stack.secret_store.read(row.store_reference)
     workflow_ref = await stack.n8n.ensure_workflow(
-        n8n_project,
         channel,
         ctx,
         credential_ref=ExternalRef(credential_id) if credential_id else None,
@@ -258,16 +268,19 @@ async def _ensure_source_for_channel(
     webhook_path = (workflow_ref.metadata or {}).get(
         "webhook_path", f"webhooks/{ctx.slug}/{channel.value}"
     )
+    on_convoy()
     endpoint_ref = await stack.convoy.ensure_endpoint(
         project,
         channel,
         ctx=ctx,
         webhook_url=f"{settings.n8n_webhook_base}/webhook/{webhook_path}",
         endpoint_secret=endpoint_secret,
-        project_token=project_token,
     )
     source_config = await get_source_config(session, tenant.id, channel)
     hmac_secret = None
+    if source_config:
+        # The previous secret is deleted when somebody loads another one.
+        await session.refresh(source_config)
     if source_config and source_config.hmac_secret_ref:
         try:
             hmac_secret = await stack.secret_store.read(source_config.hmac_secret_ref)
@@ -279,7 +292,6 @@ async def _ensure_source_for_channel(
         ctx=ctx,
         profile=get_channel_profile(channel),
         hmac_secret=hmac_secret,
-        project_token=project_token,
     )
     subscription_ref = await stack.convoy.ensure_subscription(
         project,
@@ -288,12 +300,12 @@ async def _ensure_source_for_channel(
         channel,
         ctx=ctx,
         retry_policy=get_channel_profile(channel).retry_policy,
-        project_token=project_token,
     )
+    on_save()
     endpoint_secret_row = await get_secret_reference(
         session,
         attempt_id=attempt.id,
-        secret_name=f"convoy_endpoint_secret:{channel.value}",
+        secret_name=endpoint_secret_name(channel),
     )
     return await ensure_source_config(
         session,
@@ -312,6 +324,7 @@ async def _ensure_source_for_channel(
 async def reconcile_active_tenants(
     session: AsyncSession, *, stack: Any, settings: Settings
 ) -> list[str]:
+    await stack.traefik.upsert_tracking_page_route()
     result = await session.execute(select(Tenant.id).where(Tenant.status == TenantStatus.ACTIVE))
     ids: list[str] = []
     for tenant_id in result.scalars().all():

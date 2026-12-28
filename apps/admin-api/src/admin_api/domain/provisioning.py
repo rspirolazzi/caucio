@@ -82,7 +82,7 @@ class ResourceType:
     CONVOY_SOURCE = "convoy_source"
     CONVOY_ENDPOINT = "convoy_endpoint"
     CONVOY_SUBSCRIPTION = "convoy_subscription"
-    N8N_PROJECT = "n8n_project"
+    N8N_CREDENTIAL = "n8n_credential"
     N8N_WORKFLOW = "n8n_workflow"
     TENANT_DB = "tenant_db"
     TENANT_DB_ROLE = "tenant_db_role"
@@ -90,6 +90,7 @@ class ResourceType:
     PANEL_USER = "panel_user"
     PROXY_ROUTE = "proxy_route"
     REDIS_INDEX = "redis_index"
+    NOTIFICATIONS = "notifications"
 
 
 class ProvisioningAttempt(Base):

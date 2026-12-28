@@ -6,11 +6,10 @@ import uuid
 from admin_api.core.config import get_settings
 from admin_api.core.logging import configure_logging, get_logger
 from admin_api.db.session import new_engine_and_sessionmaker
-from admin_api.domain.tenant import Tenant
 from admin_api.integrations.factory import build_integration_stack
 from admin_api.services.ingestion.reconciliation import (
     reconcile_active_tenants,
-    reconcile_routes,
+    sync_tenant_routes,
 )
 from admin_api.workers.celery_app import celery_app
 
@@ -36,12 +35,9 @@ async def _sync_routes(tenant_id: str) -> int:
     engine, sessionmaker = new_engine_and_sessionmaker(settings)
     try:
         async with sessionmaker() as session:
-            tenant = await session.get(Tenant, uuid.UUID(tenant_id))
-            if tenant is None:
-                return 0
-            changed = await reconcile_routes(session, tenant=tenant, stack=stack)
-            await session.commit()
-            return changed
+            return await sync_tenant_routes(
+                session, tenant_id=uuid.UUID(tenant_id), stack=stack
+            )
     finally:
         await engine.dispose()
 

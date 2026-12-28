@@ -9,7 +9,7 @@ from admin_api.integrations.protocols import ExternalRef, IntegrationError
 from admin_api.services.ingestion.delivery_queries import _medusa_instance
 
 
-async def _medusa_context(
+async def medusa_context(
     session: AsyncSession, tenant_id: uuid.UUID, stack: Any
 ) -> tuple[ExternalRef, str | None]:
     resource, secret = await _medusa_instance(session, tenant_id)
@@ -33,7 +33,7 @@ async def get_order_state_catalog(
     version: int | None,
     stack: Any,
 ) -> dict[str, Any]:
-    instance, token = await _medusa_context(session, tenant_id, stack)
+    instance, token = await medusa_context(session, tenant_id, stack)
     return await stack.medusa.get_order_state_catalog(
         instance, version=version, internal_token=token
     )
@@ -45,7 +45,7 @@ async def list_order_state_versions(
     tenant_id: uuid.UUID,
     stack: Any,
 ) -> dict[str, Any]:
-    instance, token = await _medusa_context(session, tenant_id, stack)
+    instance, token = await medusa_context(session, tenant_id, stack)
     return await stack.medusa.list_order_state_versions(
         instance, internal_token=token
     )
@@ -58,7 +58,7 @@ async def create_order_state_catalog(
     payload: dict[str, Any],
     stack: Any,
 ) -> dict[str, Any]:
-    instance, token = await _medusa_context(session, tenant_id, stack)
+    instance, token = await medusa_context(session, tenant_id, stack)
     return await stack.medusa.create_order_state_catalog(
         instance, payload, internal_token=token
     )

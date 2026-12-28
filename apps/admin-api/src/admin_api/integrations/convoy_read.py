@@ -7,7 +7,9 @@ from admin_api.domain.channels import Channel
 from admin_api.schemas.ingestion import WebhookDelivery, WebhookMetric
 
 SUCCESS_STATUSES = {"success", "delivered", "completed", "complete"}
-FAILED_STATUSES = {"failed", "discarded", "dead", "retry_exhausted"}
+# Accepted by Convoy and not delivered yet.
+PENDING_STATUSES = ("Scheduled", "Processing", "Retry")
+FAILED_STATUSES = {"failed", "failure", "discarded", "dead", "retry_exhausted"}
 
 
 def _timestamp(value: Any) -> datetime | None:
@@ -54,10 +56,27 @@ def _status(
     return "received"
 
 
+def is_exhausted(delivery: dict[str, Any]) -> bool:
+    """Whether Convoy will not try the delivery again."""
+    return _status(delivery) == "failed"
+
+
+async def count_pending(convoy: Any, *, project_id: str, endpoint_id: str) -> int:
+    """Up to the number of records that one query reads."""
+    deliveries = await convoy.list_event_deliveries(
+        project_id, endpoint_id=endpoint_id, params={"status": list(PENDING_STATUSES)}
+    )
+    return sum(1 for delivery in deliveries if delivery.get("status") in PENDING_STATUSES)
+
+
+def finished_at(delivery: dict[str, Any]) -> datetime | None:
+    return _timestamp(delivery.get("updated_at")) or _timestamp(delivery.get("created_at"))
+
+
 def metrics_for_channel(
     channel: str,
     *,
-    source_id: str | None,
+    source_id: str,
     events: list[dict[str, Any]],
     deliveries: list[dict[str, Any]],
     start: datetime,
@@ -66,7 +85,7 @@ def metrics_for_channel(
     selected_events = [
         event
         for event in events
-        if (source_id is None or event.get("source_id") in {None, source_id})
+        if event.get("source_id") == source_id
         and _in_range(_timestamp(event.get("created_at")), start, end)
     ]
     event_ids = {str(event.get("id")) for event in selected_events if event.get("id")}
@@ -74,7 +93,7 @@ def metrics_for_channel(
         delivery
         for delivery in deliveries
         if (
-            (str(delivery.get("event_id")) in event_ids if event_ids else True)
+            str(delivery.get("event_id")) in event_ids
             and _in_range(_timestamp(delivery.get("created_at")), start, end)
         )
     ]
@@ -100,7 +119,7 @@ def metrics_for_channel(
 def deliveries_for_channel(
     channel: str,
     *,
-    source_id: str | None,
+    source_id: str,
     events: list[dict[str, Any]],
     deliveries: list[dict[str, Any]],
     event_id: str | None = None,
@@ -110,11 +129,7 @@ def deliveries_for_channel(
     events_by_id = {
         str(event.get("id")): event
         for event in events
-        if event.get("id")
-        and (
-            source_id is None
-            or event.get("source_id") in {None, source_id}
-        )
+        if event.get("id") and event.get("source_id") == source_id
     }
     result: list[WebhookDelivery] = []
     for delivery in deliveries:

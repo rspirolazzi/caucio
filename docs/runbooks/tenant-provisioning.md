@@ -1,7 +1,7 @@
 # Runbook — Alta y provisioning de tenants
 
 **Alcance:** SPEC-001 / control plane `apps/admin-api`. Aplica a operadores de plataforma con
-permiso `platform_admin`. La baja por impago, la actualización de tenants y la UI del Panel Admin no
+rol de administrador. La baja por impago, la actualización de tenants y la UI del Panel Admin no
 forman parte de este runbook.
 
 ## 1. Antes de operar
@@ -10,9 +10,9 @@ forman parte de este runbook.
   el worker estén saludables.
 - Verificar que Keygate, Convoy, n8n y el motor de contenedores estén disponibles en modo sandbox o
   producción. En modo fake no se requieren credenciales de partners.
-- Confirmar que la API responde y que el token del operador tiene el permiso `platform_admin`.
-- Revisar que la instancia de n8n exponga la capacidad de proyectos; si no la expone, el paso de
-  n8n falla con `N8N_PROJECTS_UNAVAILABLE` y no se debe forzar el alta.
+- Confirmar que la API responde y que el operador tiene el rol de administrador.
+- Convoy y n8n comparten un proyecto entre todos los tenants. **No borrar a mano el proyecto
+  `platform-ingestion` de Convoy:** detiene la ingesta de todos.
 
 ## 2. Alta normal
 
@@ -40,7 +40,7 @@ forman parte de este runbook.
 
 1. No reintentar el provisioning mientras la limpieza esté pendiente, en curso o fallida.
 2. Revisar el intento y el paso fallido; para problemas de configuración global, corregir el servicio
-   externo (por ejemplo, un plan inválido en Keygate o la capacidad de proyectos de n8n).
+   externo (por ejemplo, un plan inválido en Keygate o una API key vencida de n8n).
 3. Cuando la limpieza esté `succeeded`, ejecutar el reintento de provisioning con una nueva
    `Idempotency-Key`:
 
@@ -76,7 +76,8 @@ forman parte de este runbook.
   usuarios del Panel Admin (SPEC-005). No se expone la contraseña por la API de provisioning.
 - Los logs del worker incluyen `tenant_id`, `provisioning_id` y paso; no deben incluir tokens,
   contraseñas ni cabeceras de autorización.
-- El worker es el único componente con socket de Docker. No montar el socket en la API.
+- `admin-worker` es el único componente con socket de Docker, y corre como `root` para usarlo. No montar
+  el socket en la API ni en `admin-license-worker`.
 
 ## 7. Observabilidad
 

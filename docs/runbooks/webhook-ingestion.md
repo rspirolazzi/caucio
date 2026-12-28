@@ -1,6 +1,6 @@
 # Runbook — Ingesta de webhooks de pedidos
 
-**Alcance:** SPEC-002. Aplica a operadores `platform_admin` y al equipo de operación del control
+**Alcance:** SPEC-002. Aplica a operadores administradores y al equipo de operación del control
 plane `apps/admin-api`. La normalización definitiva de cada partner y los estados custom pertenecen
 a SPEC-003/SPEC-007.
 
@@ -36,15 +36,15 @@ Canal (firma) ──POST──> https://webhooks.{dominio}/webhooks/{slug}/{cana
 2. Levantar el perfil `integrations` de Compose (Convoy, n8n, Traefik) y cargar
    `CONVOY_BASE_URL`, `CONVOY_PERSONAL_API_KEY`, `CONVOY_ORGANISATION_ID`, `N8N_BASE_URL`,
    `N8N_API_KEY`, `N8N_WEBHOOK_BASE_URL`, `WEBHOOKS_HOST` y `TRAEFIK_DYNAMIC_DIR`.
-3. Provisionar el tenant. El worker crea, por canal: proyecto Convoy `incoming`, source HTTP,
-   endpoint con URL de n8n, subscription, workflow y credencial de n8n, más una
-   `ChannelSourceConfig` en `pending_credentials`. La API key del proyecto Convoy se guarda como
-   `convoy_project_api_key` y no se expone.
+3. Provisionar el tenant. El worker usa el proyecto Convoy compartido `platform-ingestion` (lo crea la
+   primera vez) y agrega, por canal: source HTTP, endpoint con URL de n8n, subscription y workflow de
+   n8n, más una `ChannelSourceConfig` en `pending_credentials`. La credencial de n8n es una por tenant.
+   Los nombres empiezan con el slug del tenant.
 4. Configurar el HMAC real del canal:
 
 ```http
 PUT /admin/tenants/{tenant_id}/channels/{channel}/source-config
-Authorization: Bearer <token platform_admin>
+Authorization: Bearer <DEV_BEARER_TOKEN, solo en desarrollo>
 Content-Type: application/json
 
 {"hmac_secret": "<secreto-entregado-por-el-canal>"}
@@ -55,7 +55,7 @@ El secreto se guarda en el gestor de secretos con nombre
 publicación de la ruta al worker (`admin_api.sync_ingress_routes`), único escritor de Traefik; la
 ruta aparece cuando el worker la publica y desaparece en `disable`, suspensión o rollback. La
 respuesta marca `hmac_secret_configured=true` y nunca devuelve el valor. Rotar el secreto es
-idempotente: repetir el `PUT` reemplaza el valor y actualiza Convoy.
+idempotente: repetir el `PUT` reemplaza el valor, actualiza Convoy y borra el secreto anterior.
 
 5. Verificar `GET .../source-config`: `status=configured`, `webhook_url` y `verifier` deben coincidir
    con el contrato del canal. Si el canal no está seleccionado, la operación devuelve 404.
@@ -67,8 +67,8 @@ idempotente: repetir el `PUT` reemplaza el valor y actualiza Convoy.
 - `POST .../source-config/enable`: exige un HMAC configurado, marca `configured` y republica la
   ruta.
 - Un tenant `suspended` (SPEC-008) no debe recibir tráfico: la reconciliación de rutas elimina los
-  archivos dinámicos, pero no borra recursos ni datos. Al reactivar el tenant, la task
-  `admin_api.sync_ingress_routes` republica solo los canales `configured`.
+  archivos dinámicos, pero no borra recursos ni datos. La reactivación
+  republica solo los canales `configured`.
 - El canal debe estar seleccionado; no se crea `ChannelSourceConfig` para un canal no seleccionado.
 
 ## 3. Firma, idempotencia y reintentos
@@ -92,6 +92,10 @@ idempotente: repetir el `PUT` reemplaza el valor y actualiza Convoy.
   `failed` con `attempts`, `last_error` y `event_id` consultables.
 - El endpoint de Medusa es idempotente por `(channel, external_order_id)`: reintentar la misma
   entrega no duplica el pedido.
+
+- Los sources configurados antes del 2026-12-24 contra un Convoy real no recibieron su HMAC: Convoy
+  rechazaba la actualización. Repetir el `PUT .../source-config` o ejecutar
+  `admin_api.reconcile_ingestion_tenants`.
 
 ## 4. Observabilidad
 
@@ -140,8 +144,8 @@ GET /admin/tenants/{tenant_id}/ingestion-alerts?channel=rappi&resolved=false
    `admin_api.reconcile_ingestion_tenants` o el task de reconciliación programado. Es idempotente:
    no duplica proyectos, workflows ni credenciales y publica rutas solo para canales `configured`.
 8. **Ruta no aparece tras configurar**: el worker es el único escritor de Traefik. Verificar la
-   cola `provisioning`, el log `ingress_route_sync_failed`, el volumen `traefik-dynamic` en
-   `admin-worker` y el archivo `webhook-{slug}-{channel}.yaml`. El task
+   cola `licensing`, el log `ingress_route_sync_failed`, el volumen `traefik-dynamic` en
+   `admin-license-worker` y el archivo `webhook-{slug}-{channel}.yaml`. El task
    `admin_api.sync_ingress_routes` reintenta hasta 5 veces; si el canal no está `configured` o el
    tenant está `suspended`, la ruta se retira intencionalmente.
 9. **Limpiar un intento fallido**: el rollback elimina la ruta dinámica, la `ChannelSourceConfig`, el
@@ -152,7 +156,10 @@ GET /admin/tenants/{tenant_id}/ingestion-alerts?channel=rappi&resolved=false
 - `admin_api.reconcile_ingestion_tenants` (beat cada hora) recorre tenants `active`, asegura
   credenciales/workflows/endpoints/sources/subscriptions y reconstruye `ChannelSourceConfig` y
   rutas. También retira rutas de tenants no activos.
-- `admin_api.sync_ingress_routes` reconcilia las rutas de un tenant puntual.
+- `admin_api.sync_ingress_routes` reconcilia las rutas de un tenant puntual. La atiende
+  `admin-license-worker`, para no esperar detrás de un alta.
+- Los canales con un cambio sin terminar no se tocan: los completa su propia tarea. Agregar y quitar canales
+  está en el [runbook del panel](admin-panel.md#canales).
 - La configuración no duplica: las búsquedas son por nombre de proyecto/workflow/endpoint y la
   `ChannelSourceConfig` tiene unicidad por `(tenant_id, channel)`.
 - Antes de habilitar la ingesta productiva de tenants previos, ejecutar la reconciliación y

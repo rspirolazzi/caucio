@@ -10,6 +10,7 @@ from admin_api.core.logging import get_logger
 from admin_api.core.metrics import CLEANUP_ATTEMPTS
 from admin_api.db.base import utcnow
 from admin_api.domain.ingestion import ChannelSourceConfig
+from admin_api.domain.licensing import LicenseAuditAction, LicenseAuditOutcome
 from admin_api.domain.provisioning import (
     AttemptStatus,
     CleanupStatus,
@@ -19,7 +20,10 @@ from admin_api.domain.provisioning import (
     SecretReference,
     TenantResource,
 )
+from admin_api.domain.tenant import Tenant
 from admin_api.integrations.protocols import ExternalRef, IntegrationError
+from admin_api.services.licensing.audit import record_audit
+from admin_api.services.notifications.lifecycle import unregister_tenant
 
 logger = get_logger(__name__)
 
@@ -35,6 +39,22 @@ def _ref(resource: TenantResource) -> ExternalRef | None:
     if not resource.external_id:
         return None
     return ExternalRef(resource.external_id, dict(resource.resource_metadata or {}))
+
+
+def _audit_revocation(
+    session: AsyncSession,
+    attempt: ProvisioningAttempt,
+    outcome: LicenseAuditOutcome,
+    error_code: str | None = None,
+) -> None:
+    record_audit(
+        session,
+        tenant_id=attempt.tenant_id,
+        action=LicenseAuditAction.REVOKE,
+        outcome=outcome,
+        actor=attempt.triggered_by or "unknown",
+        error_code=error_code,
+    )
 
 
 async def _resources(session: AsyncSession, attempt_id: uuid.UUID) -> list[TenantResource]:
@@ -93,6 +113,7 @@ async def cleanup_attempt(
     attempt.cleanup_finished_at = None
     await session.commit()
 
+    tenant = await session.get_one(Tenant, attempt.tenant_id)
     resources = await _resources(session, attempt_id)
     errors: list[str] = []
 
@@ -120,10 +141,10 @@ async def cleanup_attempt(
         if resource.resource_type == ResourceType.TENANT_DB_ROLE
         and resource.status in ACTIVE_RESOURCE_STATUSES
     ]
-    n8n_projects = [
+    n8n_credentials = [
         resource
         for resource in resources
-        if resource.resource_type == ResourceType.N8N_PROJECT
+        if resource.resource_type == ResourceType.N8N_CREDENTIAL
         and resource.status in ACTIVE_RESOURCE_STATUSES
     ]
     convoy_projects = [
@@ -182,6 +203,22 @@ async def cleanup_attempt(
                 resource.status = ResourceStatus.DELETE_FAILED
         await session.commit()
 
+    notifications = [
+        resource
+        for resource in resources
+        if resource.resource_type == ResourceType.NOTIFICATIONS
+        and resource.status in ACTIVE_RESOURCE_STATUSES
+    ]
+    for resource in notifications:
+        try:
+            await stack.traefik.delete_tracking_route(tenant.slug)
+            await unregister_tenant(session, tenant_id=attempt.tenant_id, novu=stack.novu)
+            resource.status = ResourceStatus.DELETED
+        except IntegrationError as exc:
+            errors.append(exc.code)
+            resource.status = ResourceStatus.DELETE_FAILED
+        await session.commit()
+
     if databases:
         try:
             for resource in databases:
@@ -206,19 +243,17 @@ async def cleanup_attempt(
                 resource.status = ResourceStatus.DELETE_FAILED
         await session.commit()
 
-    if n8n_projects:
+    if n8n_credentials:
         try:
-            for resource in n8n_projects:
-                ref = _ref(resource)
-                if ref is not None:
-                    await stack.n8n.delete_project(ref)
+            await stack.n8n.delete_tenant(tenant.slug)
+            for resource in n8n_credentials:
                 resource.status = ResourceStatus.DELETED
             for resource in resources:
                 if resource.resource_type == ResourceType.N8N_WORKFLOW:
                     resource.status = ResourceStatus.DELETED
         except IntegrationError as exc:
             errors.append(exc.code)
-            for resource in n8n_projects:
+            for resource in n8n_credentials:
                 resource.status = ResourceStatus.DELETE_FAILED
         await session.commit()
 
@@ -227,7 +262,7 @@ async def cleanup_attempt(
             for resource in convoy_projects:
                 ref = _ref(resource)
                 if ref is not None:
-                    await stack.convoy.delete_project(ref)
+                    await stack.convoy.delete_tenant(ref, tenant.slug)
                 resource.status = ResourceStatus.DELETED
             for resource in resources:
                 if resource.resource_type in {
@@ -247,10 +282,12 @@ async def cleanup_attempt(
             ref = _ref(resource)
             if ref is not None:
                 await stack.keygate.revoke_license(ref)
+                _audit_revocation(session, attempt, LicenseAuditOutcome.SUCCEEDED)
             resource.status = ResourceStatus.DELETED
         except IntegrationError as exc:
             errors.append(exc.code)
             resource.status = ResourceStatus.DELETE_FAILED
+            _audit_revocation(session, attempt, LicenseAuditOutcome.FAILED, exc.code)
     await session.commit()
 
     for resource in keygate_customers:

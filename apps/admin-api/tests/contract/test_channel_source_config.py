@@ -5,8 +5,18 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from admin_api.domain.channels import Channel
 from admin_api.integrations.protocols import IntegrationError
+from admin_api.integrations.secrets import LocalFileSecretStore
 from admin_api.services.ingestion.source_config import get_source_config
-from tests.helpers import intake_tenant, run_attempt, sync_ingress_routes
+from admin_api.workers.celery_app import celery_app
+from tests.helpers import (
+    ADMIN_HEADERS,
+    active_tenant,
+    intake_tenant,
+    request_channel,
+    run_attempt,
+    run_channel_change,
+    sync_ingress_routes,
+)
 
 
 async def _provisioned(db_session: AsyncSession, settings, stack):
@@ -159,3 +169,75 @@ async def test_source_config_disable_enable_controls_route(
     await sync_ingress_routes(session_factory, result.tenant.id, fake_stack)
     assert config.route_name in fake_stack.state.traefik_routes
     assert enqueue_calls.count(("routes", tenant_id)) >= 3
+
+
+async def test_a_secret_changed_by_somebody_else_is_not_replaced(
+    db_session, settings, fake_stack, client
+) -> None:
+    result = await _provisioned(db_session, settings, fake_stack)
+    path = f"/admin/tenants/{result.tenant.id}/channels/rappi/source-config"
+
+    async def save(secret: str, seen: str | None):
+        return await client.put(
+            path,
+            headers=ADMIN_HEADERS,
+            json={"hmac_secret": secret, "expected_configured_at": seen},
+        )
+
+    first = await save("first", None)
+    assert first.status_code == 200, first.text
+    seen = (await client.get(path, headers=ADMIN_HEADERS)).json()["configured_at"]
+    for stale in (None, "2020-01-01T00:00:00Z"):
+        response = await save("other", stale)
+        assert (response.status_code, response.json()["code"]) == (409, "STALE_DATA")
+    config = await get_source_config(db_session, result.tenant.id, Channel.RAPPI)
+    assert await fake_stack.secret_store.read(config.hmac_secret_ref) == "first"
+    second = await save("second", seen)
+    assert second.status_code == 200, second.text
+    assert await fake_stack.secret_store.read(config.hmac_secret_ref) == "second"
+
+
+async def test_the_previous_secret_is_deleted(
+    db_session, settings, fake_stack, client, monkeypatch, tmp_path
+) -> None:
+    """The local store saves each version in another file."""
+    tenant = await active_tenant(db_session, client, fake_stack, settings)
+    store = LocalFileSecretStore(str(tmp_path))
+    monkeypatch.setattr(fake_stack, "secret_store", store)
+    path = f"/admin/tenants/{tenant.id}/channels/rappi/source-config"
+    for secret in ("first", "second"):
+        response = await client.put(path, headers=ADMIN_HEADERS, json={"hmac_secret": secret})
+        assert response.status_code == 200, response.text
+    assert len(list(tmp_path.iterdir())) == 1
+    config = await get_source_config(db_session, tenant.id, Channel.RAPPI)
+    await db_session.refresh(config)
+    assert await store.read(config.hmac_secret_ref) == "second"
+
+
+@pytest.mark.parametrize("action", ["add", "remove"])
+async def test_a_channel_with_a_change_in_progress_is_not_configured(
+    db_session, engine, settings, fake_stack, client, action
+) -> None:
+    tenant = await active_tenant(
+        db_session, client, fake_stack, settings, plan_code="pro", channels=["rappi", "glovo"]
+    )
+    channel = "pedidosya" if action == "add" else "glovo"
+    change = await request_channel(client, tenant, action, channel)
+    path = f"/admin/tenants/{tenant.id}/channels/{channel}/source-config"
+    responses = [
+        await client.put(path, headers=ADMIN_HEADERS, json={"hmac_secret": "secret"}),
+        await client.post(f"{path}/enable", headers=ADMIN_HEADERS),
+        await client.post(f"{path}/disable", headers=ADMIN_HEADERS),
+    ]
+    assert {(item.status_code, item.json()["code"]) for item in responses} == {
+        (409, "CHANNEL_CHANGE_UNFINISHED")
+    }
+    assert await run_channel_change(engine, change["id"], fake_stack, settings) == "succeeded"
+    saved = await client.put(path, headers=ADMIN_HEADERS, json={"hmac_secret": "secret"})
+    assert saved.status_code == (200 if action == "add" else 404), saved.text
+
+
+def test_cutting_a_route_does_not_wait_for_a_provisioning() -> None:
+    routes = celery_app.conf.task_routes
+    assert routes["admin_api.provision_tenant"] == {"queue": "provisioning"}
+    assert routes["admin_api.sync_ingress_routes"] == {"queue": "licensing"}

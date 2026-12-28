@@ -66,3 +66,54 @@ async def test_two_channels_use_distinct_routes(tmp_path) -> None:
         "webhook-cliente-demo-pedidosya.yaml",
         "webhook-cliente-demo-rappi.yaml",
     ]
+
+
+def tracking_writer(tmp_path, **changes) -> TraefikRouteWriter:
+    return TraefikRouteWriter(**{
+        "dynamic_dir": str(tmp_path),
+        "webhooks_host": "webhooks.localhost",
+        "convoy_internal_url": "http://convoy:5005",
+        "tracking_host": "track.localhost",
+        "tracking_page_url": "http://tracking-page:8080",
+        **changes,
+    })
+
+
+async def test_tracking_publishes_its_operations_with_a_limit(tmp_path) -> None:
+    writer = tracking_writer(tmp_path)
+    await writer.upsert_tracking_route(
+        tenant_slug="cliente-demo", upstream_url="http://medusa-backend-cliente-demo:9000"
+    )
+    document = yaml.safe_load((tmp_path / "tracking-cliente-demo.yaml").read_text("utf-8"))["http"]
+    published = {}
+    for router in document["routers"].values():
+        limit, replace = (document["middlewares"][name] for name in router["middlewares"])
+        assert limit["rateLimit"]["average"] > 0
+        published[router["rule"]] = replace["replacePath"]["path"]
+        assert document["services"][router["service"]]["loadBalancer"]["servers"] == [
+            {"url": "http://medusa-backend-cliente-demo:9000"}
+        ]
+    base = "Host(`track.localhost`) && Path(`/api/cliente-demo/tracking"
+    assert published == {
+        f"{base}`) && Method(`GET`)": "/public/tracking",
+        f"{base}/preferences`) && Method(`PUT`)": "/public/tracking/preferences",
+        f"{base}/telegram-link`) && Method(`POST`)": "/public/tracking/telegram-link",
+    }
+    await writer.delete_tracking_route("cliente-demo")
+    await writer.delete_tracking_route("cliente-demo")
+    assert list(tmp_path.iterdir()) == []
+
+
+async def test_the_tracking_page_does_not_answer_for_the_api(tmp_path) -> None:
+    await tracking_writer(tmp_path).upsert_tracking_page_route()
+    document = yaml.safe_load((tmp_path / "tracking-page.yaml").read_text("utf-8"))["http"]
+    assert document["routers"]["tracking-page"]["rule"] == (
+        "Host(`track.localhost`) && !PathPrefix(`/api/`)"
+    )
+
+
+async def test_without_a_tracking_host_nothing_is_published(tmp_path) -> None:
+    writer = tracking_writer(tmp_path, tracking_host="")
+    await writer.upsert_tracking_page_route()
+    await writer.upsert_tracking_route(tenant_slug="demo", upstream_url="http://x")
+    assert list(tmp_path.iterdir()) == []

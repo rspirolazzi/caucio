@@ -109,12 +109,12 @@ async def test_cleanup_retry_endpoint_and_cleanup_not_required(
                 session, attempt_id=attempt_id, stack=stack, settings=settings
             )
 
-        original_delete = stack.convoy.delete_project
+        original_delete = stack.convoy.delete_tenant
 
-        async def fail_delete(project_ref):
+        async def fail_delete(project_ref, slug):
             raise IntegrationError("CONVOY_UNAVAILABLE", "temporary cleanup failure")
 
-        monkeypatch.setattr(stack.convoy, "delete_project", fail_delete)
+        monkeypatch.setattr(stack.convoy, "delete_tenant", fail_delete)
         assert not await cleanup_attempt(session, attempt_id=attempt_id, stack=stack)
         retry_cleanup = await client.post(
             f"/admin/tenants/{tenant_id}/provisioning-attempts/{attempt_id}/cleanup-retries",
@@ -123,7 +123,7 @@ async def test_cleanup_retry_endpoint_and_cleanup_not_required(
         assert retry_cleanup.status_code == 202
         assert retry_cleanup.json()["cleanup"]["status"] == "pending"
         assert any(kind == "cleanup" for kind, _ in enqueue_calls)
-        monkeypatch.setattr(stack.convoy, "delete_project", original_delete)
+        monkeypatch.setattr(stack.convoy, "delete_tenant", original_delete)
         assert await cleanup_attempt(session, attempt_id=attempt_id, stack=stack)
 
     no_cleanup = await client.post(

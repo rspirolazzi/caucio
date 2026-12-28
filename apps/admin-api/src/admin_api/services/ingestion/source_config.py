@@ -1,19 +1,33 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import Iterable
+from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from admin_api.core.config import Settings
+from admin_api.core.errors import ConflictError, ErrorCode
+from admin_api.core.logging import get_logger
 from admin_api.db.base import utcnow
 from admin_api.domain.channels import Channel, CredentialStatus
 from admin_api.domain.ingestion import ChannelSourceConfig, SourceConfigStatus
-from admin_api.domain.provisioning import SecretReference
 from admin_api.domain.tenant import Tenant, TenantChannel
-from admin_api.integrations.protocols import ExternalRef, IntegrationError
+from admin_api.integrations.protocols import ExternalRef, IntegrationError, medusa_internal_url
+from admin_api.services.channels.queries import unfinished_changes
 from admin_api.services.ingestion.channel_profiles import get_channel_profile
+from admin_api.services.licensing.operations import ensure_no_operation
+from admin_api.services.licensing.plans import ensure_room_for_source
+from admin_api.services.licensing.resources import count_enabled_sources
+
+logger = get_logger(__name__)
+
+
+def _instant(value: datetime | None) -> datetime | None:
+    """SQLite returns the dates without a time zone."""
+    return value.replace(tzinfo=UTC) if value and value.tzinfo is None else value
 
 
 def public_webhook_url(settings: Settings, tenant_slug: str, channel: Channel) -> str:
@@ -22,6 +36,24 @@ def public_webhook_url(settings: Settings, tenant_slug: str, channel: Channel) -
 
 def route_name_for(tenant_slug: str, channel: Channel) -> str:
     return f"webhook-{tenant_slug}-{channel.value}"
+
+
+async def publish_tenant_routes(
+    stack: Any, *, tenant_slug: str, configs: Iterable[ChannelSourceConfig], tracking: bool
+) -> None:
+    """For a reactivation: the regular synchronization only publishes active tenants."""
+    for config in configs:
+        if config.status == SourceConfigStatus.CONFIGURED:
+            await stack.traefik.upsert_route(
+                tenant_slug=tenant_slug,
+                channel=config.channel.value,
+                source_url=config.source_url,
+                route_name=config.route_name,
+            )
+    if tracking:
+        await stack.traefik.upsert_tracking_route(
+            tenant_slug=tenant_slug, upstream_url=medusa_internal_url(tenant_slug)
+        )
 
 
 async def get_source_config(
@@ -71,6 +103,7 @@ async def ensure_source_config(
     settings: Settings,
 ) -> ChannelSourceConfig:
     profile = get_channel_profile(channel)
+    template_version = workflow_ref.metadata.get("template_version")
     config = await get_source_config(session, tenant.id, channel)
     if config is None:
         config = ChannelSourceConfig(
@@ -85,6 +118,7 @@ async def ensure_source_config(
             subscription_id=subscription_ref.external_id,
             n8n_workflow_id=workflow_ref.external_id,
             endpoint_secret_ref=endpoint_secret_ref,
+            template_version=template_version,
             verifier_profile=profile.public_verifier_profile(),
             verifier_profile_version=profile.profile_version,
             idempotency_key_locations=list(profile.idempotency_key_locations),
@@ -102,6 +136,7 @@ async def ensure_source_config(
         config.subscription_id = subscription_ref.external_id
         config.n8n_workflow_id = workflow_ref.external_id
         config.endpoint_secret_ref = endpoint_secret_ref
+        config.template_version = template_version or config.template_version
         config.verifier_profile = profile.public_verifier_profile()
         config.verifier_profile_version = profile.profile_version
         config.idempotency_key_locations = list(profile.idempotency_key_locations)
@@ -110,25 +145,29 @@ async def ensure_source_config(
     return config
 
 
-async def _project_token(
-    session: AsyncSession, tenant_id: uuid.UUID, stack: Any
-) -> str | None:
-    result = await session.execute(
-        select(SecretReference)
-        .where(
-            SecretReference.tenant_id == tenant_id,
-            SecretReference.secret_name == "convoy_project_api_key",
-            SecretReference.status == "active",
+async def _settled_channel(
+    session: AsyncSession, tenant_id: uuid.UUID, channel: Channel
+) -> tuple[ChannelSourceConfig, TenantChannel]:
+    """The caller keeps the row of the tenant locked, so no change can start meanwhile."""
+    if channel in await unfinished_changes(session, tenant_id):
+        raise ConflictError(
+            code=ErrorCode.CHANNEL_CHANGE_UNFINISHED,
+            detail="The channel is being added or removed",
         )
-        .order_by(SecretReference.created_at.desc())
-    )
-    secret = result.scalars().first()
-    if secret is None:
-        return None
-    try:
-        return await stack.secret_store.read(secret.store_reference)
-    except IntegrationError:
-        return None
+    config = await get_source_config_or_404(session, tenant_id, channel)
+    tenant_channel = await get_tenant_channel(session, tenant_id, channel)
+    if tenant_channel is None:
+        raise IntegrationError("CHANNEL_NOT_SELECTED", "Channel is not selected for this tenant")
+    return config, tenant_channel
+
+
+async def _ensure_can_enable(
+    session: AsyncSession, *, tenant: Tenant, config: ChannelSourceConfig, stack: Any
+) -> None:
+    # The other statuses already count for the limit.
+    if config.status == SourceConfigStatus.DISABLED:
+        enabled = await count_enabled_sources(session, tenant.id)
+        await ensure_room_for_source(tenant, enabled=enabled, stack=stack)
 
 
 async def configure_channel_source(
@@ -139,13 +178,23 @@ async def configure_channel_source(
     hmac_secret: str,
     stack: Any,
     settings: Settings,
+    check_configured_at: bool = False,
+    expected_configured_at: datetime | None = None,
 ) -> ChannelSourceConfig:
-    config = await get_source_config_or_404(session, tenant.id, channel)
-    tenant_channel = await get_tenant_channel(session, tenant.id, channel)
-    if tenant_channel is None:
-        raise IntegrationError("CHANNEL_NOT_SELECTED", "Channel is not selected for this tenant")
+    """The expected date is the one that the operator saw. Null if there was no secret yet."""
+    tenant = await ensure_no_operation(session, tenant.id)
+    config, tenant_channel = await _settled_channel(session, tenant.id, channel)
+    if check_configured_at:
+        # The session may have read it before the lock.
+        await session.refresh(config)
+        if _instant(config.configured_at) != _instant(expected_configured_at):
+            raise ConflictError(
+                code=ErrorCode.STALE_DATA,
+                detail="Somebody else changed the secret of this channel",
+            )
+    await _ensure_can_enable(session, tenant=tenant, config=config, stack=stack)
     profile = get_channel_profile(channel)
-    project_token = await _project_token(session, tenant.id, stack)
+    previous_ref = config.hmac_secret_ref
     try:
         secret_ref = await stack.secret_store.put(
             f"channel_hmac_secret:{tenant.id}:{channel.value}", hmac_secret
@@ -155,7 +204,6 @@ async def configure_channel_source(
             config.source_id,
             profile=profile,
             hmac_secret=hmac_secret,
-            project_token=project_token,
         )
         config.hmac_secret_ref = secret_ref.store_reference
         config.status = SourceConfigStatus.CONFIGURED
@@ -165,13 +213,22 @@ async def configure_channel_source(
     except Exception:
         await session.rollback()
         raise
+    if previous_ref and previous_ref != secret_ref.store_reference:
+        # Otherwise nothing would know it, and it would stay after removing the channel.
+        try:
+            await stack.secret_store.delete(previous_ref)
+        except Exception:  # noqa: BLE001
+            logger.exception(
+                "previous_secret_not_deleted", tenant_id=str(tenant.id), channel=channel.value
+            )
     return config
 
 
 async def disable_channel_source(
     session: AsyncSession, *, tenant: Tenant, channel: Channel, stack: Any
 ) -> ChannelSourceConfig:
-    config = await get_source_config_or_404(session, tenant.id, channel)
+    await ensure_no_operation(session, tenant.id)
+    config, _ = await _settled_channel(session, tenant.id, channel)
     config.status = SourceConfigStatus.DISABLED
     await session.commit()
     return config
@@ -180,11 +237,13 @@ async def disable_channel_source(
 async def enable_channel_source(
     session: AsyncSession, *, tenant: Tenant, channel: Channel, stack: Any
 ) -> ChannelSourceConfig:
-    config = await get_source_config_or_404(session, tenant.id, channel)
+    tenant = await ensure_no_operation(session, tenant.id)
+    config, _ = await _settled_channel(session, tenant.id, channel)
     if not config.hmac_secret_ref:
         raise IntegrationError(
             "CHANNEL_HMAC_NOT_CONFIGURED", "Channel HMAC secret is not configured"
         )
+    await _ensure_can_enable(session, tenant=tenant, config=config, stack=stack)
     config.status = SourceConfigStatus.CONFIGURED
     await session.commit()
     return config

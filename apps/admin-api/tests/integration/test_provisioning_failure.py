@@ -10,6 +10,7 @@ from admin_api.domain.provisioning import (
     CleanupStatus,
     ProvisioningAttempt,
     ResourceStatus,
+    ResourceType,
     SecretReference,
     TenantResource,
 )
@@ -28,7 +29,7 @@ FAILURE_STEPS = [
     "convoy_project",
     "convoy_endpoint",
     "convoy_source:rappi",
-    "n8n_project",
+    "n8n_credential",
     "n8n_workflow:rappi",
     "tenant_database",
     "medusa_instance",
@@ -145,12 +146,12 @@ async def test_cleanup_failure_is_retryable(db_session, settings, monkeypatch) -
             settings=settings,
         )
 
-    original_delete = stack.convoy.delete_project
+    original_delete = stack.convoy.delete_tenant
 
-    async def fail_delete(project_ref):
+    async def fail_delete(project_ref, slug):
         raise IntegrationError("CONVOY_UNAVAILABLE", "temporary cleanup failure")
 
-    monkeypatch.setattr(stack.convoy, "delete_project", fail_delete)
+    monkeypatch.setattr(stack.convoy, "delete_tenant", fail_delete)
     assert not await cleanup_attempt(
         db_session, attempt_id=result.attempt.id, stack=stack
     )
@@ -158,9 +159,47 @@ async def test_cleanup_failure_is_retryable(db_session, settings, monkeypatch) -
     assert attempt is not None
     assert attempt.cleanup_status == CleanupStatus.FAILED
 
-    monkeypatch.setattr(stack.convoy, "delete_project", original_delete)
+    monkeypatch.setattr(stack.convoy, "delete_tenant", original_delete)
     assert await cleanup_attempt(
         db_session, attempt_id=result.attempt.id, stack=stack
     )
     await db_session.refresh(attempt)
     assert attempt.cleanup_status == CleanupStatus.SUCCEEDED
+
+
+@pytest.mark.asyncio
+async def test_repeating_the_step_of_the_users_does_not_duplicate_them(
+    db_session, settings, monkeypatch
+) -> None:
+    """As when the worker dies after creating them and another one takes the attempt."""
+    stack = build_fake_stack()
+    result = await intake_tenant(db_session, name="Cliente Repetido")
+    attempt_id, tenant_id = result.attempt.id, result.tenant.id
+    create = stack.medusa.ensure_initial_users
+
+    class WorkerDied(BaseException):
+        pass
+
+    async def create_and_die(*args, **options):
+        await create(*args, **options)
+        raise WorkerDied
+
+    with monkeypatch.context() as patch:
+        patch.setattr(stack.medusa, "ensure_initial_users", create_and_die)
+        with pytest.raises(WorkerDied):
+            await run_attempt(db_session, attempt_id=attempt_id, stack=stack, settings=settings)
+    await db_session.rollback()
+    await run_attempt(db_session, attempt_id=attempt_id, stack=stack, settings=settings)
+
+    [user] = stack.state.medusa_users[str(tenant_id)]
+    panel_users = [
+        row
+        for row in (
+            await db_session.execute(
+                select(TenantResource).where(TenantResource.attempt_id == attempt_id)
+            )
+        ).scalars()
+        if row.resource_type == ResourceType.PANEL_USER
+    ]
+    assert [row.external_id for row in panel_users] == [user["external_id"]]
+    assert not [name for name in stack.state.secrets if "user" in name]
