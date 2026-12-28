@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 from pathlib import Path
+from typing import Any
 
 from admin_api.domain.channels import Channel
 from admin_api.integrations.http_base import HttpAdapter
@@ -13,6 +15,18 @@ from admin_api.integrations.protocols import (
     ProvisioningContext,
 )
 from admin_api.services.ingestion.channel_profiles import get_channel_profile
+
+PAGE_SIZE = 100
+DELETE_ATTEMPTS = 20
+DELETE_WAIT_SECONDS = 1.0
+
+
+def workflow_name(slug: str, channel: Channel) -> str:
+    return f"{slug}-{channel.value}-workflow"
+
+
+def credential_name(slug: str) -> str:
+    return f"medusa-{slug}"
 
 
 class N8nAdapter(HttpAdapter):
@@ -26,85 +40,34 @@ class N8nAdapter(HttpAdapter):
         )
         self.template_dir = Path(template_dir)
 
-    async def capabilities(self) -> bool:
-        response = await self._request("GET", "/api/v1/projects", params={"limit": 1})
-        if response.status_code == 200:
-            return True
-        if response.status_code in {401, 403, 404}:
-            return False
-        self._require_success(response)
-        return False
-
-    async def ensure_project(self, ctx: ProvisioningContext) -> ExternalRef:
-        if not await self.capabilities():
-            raise IntegrationError(
-                "N8N_PROJECTS_UNAVAILABLE", "The installed n8n edition does not expose projects"
-            )
-        name = f"tenant-{ctx.slug}"
-        response = await self._request("GET", "/api/v1/projects", params={"name": name})
-        item: dict | None = None
-        if response.status_code == 200:
-            items = self._items(response.json())
-            item = items[0] if items else None
-        elif response.status_code != 404:
-            self._require_success(response)
-        if item is None:
-            created = await self._request(
-                "POST", "/api/v1/projects", json={"name": name}
-            )
-            data = self._require_success(created)
-            if not isinstance(data, dict):
-                raise IntegrationError("N8N_PROJECT_FAILED", "Invalid n8n project response")
-            item = data
-        project_id = item.get("id") or item.get("projectId")
-        if not project_id:
-            raise IntegrationError("N8N_PROJECT_FAILED", "n8n did not return a project id")
-        return ExternalRef(str(project_id))
+    async def _find(self, path: str, name: str) -> dict[str, Any] | None:
+        """The filter by name of n8n also returns partial matches, so it is compared here."""
+        query: dict[str, Any] = {"limit": PAGE_SIZE}
+        while True:
+            payload = self._require_success(await self._request("GET", path, params=query))
+            for item in self._items(payload):
+                if item.get("name") == name:
+                    return item
+            cursor = payload.get("nextCursor") if isinstance(payload, dict) else None
+            if not cursor:
+                return None
+            query["cursor"] = cursor
 
     async def ensure_credential(
-        self,
-        project_ref: ExternalRef,
-        ctx: ProvisioningContext,
-        *,
-        name: str,
-        header_name: str,
-        token: str,
+        self, ctx: ProvisioningContext, *, header_name: str, token: str
     ) -> ExternalRef:
-        response = await self._request(
-            "GET",
-            "/api/v1/credentials",
-            params={"projectId": project_ref.external_id, "name": name},
-        )
-        if response.status_code == 200:
-            for item in self._items(response.json()):
-                credential_id = item.get("id")
-                if credential_id:
-                    updated = await self._request(
-                        "PATCH",
-                        f"/api/v1/credentials/{credential_id}",
-                        json={
-                            "name": name,
-                            "type": "httpHeaderAuth",
-                            "data": {"name": header_name, "value": token},
-                            "projectId": project_ref.external_id,
-                        },
-                    )
-                    if updated.status_code not in {404, 405}:
-                        self._require_success(updated, ok=(200, 201, 204))
-                    return ExternalRef(str(credential_id), {"name": name})
-        elif response.status_code != 404:
-            self._require_success(response)
-        created = await self._request(
-            "POST",
-            "/api/v1/credentials",
-            json={
-                "name": name,
-                "type": "httpHeaderAuth",
-                "data": {"name": header_name, "value": token},
-                "projectId": project_ref.external_id,
-            },
-        )
-        data = self._require_success(created)
+        name = credential_name(ctx.slug)
+        body = {
+            "name": name,
+            "type": "httpHeaderAuth",
+            "data": {"name": header_name, "value": token},
+        }
+        found = await self._find("/api/v1/credentials", name)
+        if found:
+            response = await self._request("PATCH", f"/api/v1/credentials/{found['id']}", json=body)
+        else:
+            response = await self._request("POST", "/api/v1/credentials", json=body)
+        data = self._require_success(response)
         if not isinstance(data, dict) or not data.get("id"):
             raise IntegrationError("N8N_CREDENTIAL_FAILED", "n8n did not return a credential id")
         return ExternalRef(str(data["id"]), {"name": name})
@@ -135,7 +98,6 @@ class N8nAdapter(HttpAdapter):
 
     async def ensure_workflow(
         self,
-        project_ref: ExternalRef,
         channel: Channel,
         ctx: ProvisioningContext,
         *,
@@ -164,43 +126,17 @@ class N8nAdapter(HttpAdapter):
             raise IntegrationError(
                 "N8N_TEMPLATE_INVALID", f"Template for {channel.value} is not valid JSON"
             ) from exc
-        name = f"{ctx.slug}-{channel.value}-workflow"
-        response = await self._request(
-            "GET",
-            "/api/v1/workflows",
-            params={"projectId": project_ref.external_id, "name": name},
-        )
-        item: dict | None = None
-        if response.status_code == 200:
-            items = self._items(response.json())
-            item = items[0] if items else None
-        elif response.status_code != 404:
-            self._require_success(response)
-        payload = {
-            **template,
-            "name": name,
-            "active": False,
-            "projectId": project_ref.external_id,
-        }
-        if item is None:
-            created = await self._request("POST", "/api/v1/workflows", json=payload)
-            data = self._require_success(created)
-            if not isinstance(data, dict):
-                raise IntegrationError("N8N_WORKFLOW_FAILED", "Invalid n8n workflow response")
-            item = data
+        name = workflow_name(ctx.slug, channel)
+        # n8n rejects any other field, for example `active`.
+        payload = {key: template[key] for key in ("nodes", "connections", "settings")}
+        payload["name"] = name
+        found = await self._find("/api/v1/workflows", name)
+        if found:
+            response = await self._request("PUT", f"/api/v1/workflows/{found['id']}", json=payload)
         else:
-            workflow_id = item.get("id")
-            if workflow_id:
-                updated = await self._request(
-                    "PATCH",
-                    f"/api/v1/workflows/{workflow_id}",
-                    json=payload,
-                )
-                if updated.status_code not in {404, 405}:
-                    data = self._require_success(updated)
-                    if isinstance(data, dict):
-                        item = {**item, **data}
-        workflow_id = item.get("id")
+            response = await self._request("POST", "/api/v1/workflows", json=payload)
+        data = self._require_success(response)
+        workflow_id = data.get("id") if isinstance(data, dict) else None
         if not workflow_id:
             raise IntegrationError("N8N_WORKFLOW_FAILED", "n8n did not return a workflow id")
         ref = ExternalRef(
@@ -215,28 +151,44 @@ class N8nAdapter(HttpAdapter):
         await self.activate_workflow(ref)
         return ref
 
-    async def activate_workflow(self, workflow_ref: ExternalRef) -> None:
+    async def _switch_workflow(self, workflow_ref: ExternalRef, action: str) -> None:
         response = await self._request(
-            "POST", f"/api/v1/workflows/{workflow_ref.external_id}/activate"
+            "POST", f"/api/v1/workflows/{workflow_ref.external_id}/{action}"
         )
-        if response.status_code in {404, 405}:
-            # Some n8n editions activate through the workflow update API.
-            updated = await self._request(
-                "PATCH",
-                f"/api/v1/workflows/{workflow_ref.external_id}",
-                json={"active": True},
-            )
-            self._require_success(updated, ok=(200, 201))
-            return
         self._require_success(response, ok=(200, 201, 204))
 
-    async def delete_project(self, project_ref: ExternalRef) -> None:
-        response = await self._request(
-            "DELETE", f"/api/v1/projects/{project_ref.external_id}"
-        )
-        if response.status_code == 404:
-            return
-        self._require_success(response, ok=(200, 201, 204))
+    async def activate_workflow(self, workflow_ref: ExternalRef) -> None:
+        await self._switch_workflow(workflow_ref, "activate")
+
+    async def deactivate_workflow(self, workflow_ref: ExternalRef) -> None:
+        """Its webhook answers with an error from then on, and keeps its address."""
+        await self._switch_workflow(workflow_ref, "deactivate")
+
+    async def delete_tenant(self, slug: str) -> None:
+        """Delete what this tenant has in the shared instance, also what was never recorded."""
+        for channel in Channel:
+            await self.delete_channel(slug, channel)
+        found = await self._find("/api/v1/credentials", credential_name(slug))
+        if found:
+            await self._delete(f"/api/v1/credentials/{found['id']}")
+
+    async def delete_channel(self, slug: str, channel: Channel) -> None:
+        found = await self._find("/api/v1/workflows", workflow_name(slug, channel))
+        if found:
+            path = f"/api/v1/workflows/{found['id']}"
+            # n8n does not delete an active workflow.
+            await self._request("POST", f"{path}/deactivate")
+            await self._delete(path)
+
+    async def _delete(self, path: str) -> None:
+        for _ in range(DELETE_ATTEMPTS):
+            response = await self._request("DELETE", path)
+            # 409 while n8n finishes the deactivation.
+            if response.status_code != 409:
+                break
+            await asyncio.sleep(DELETE_WAIT_SECONDS)
+        if response.status_code != 404:
+            self._require_success(response, ok=(200, 201, 204))
 
     async def health(self) -> HealthResult:
         return await self._health("/healthz")

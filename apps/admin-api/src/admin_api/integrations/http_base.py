@@ -37,6 +37,7 @@ class HttpAdapter:
         params: dict[str, Any] | None = None,
         json: Any | None = None,
         token: str | None = None,
+        headers: dict[str, str] | None = None,
     ) -> httpx.Response:
         if not self.base_url:
             raise IntegrationError(
@@ -47,7 +48,7 @@ class HttpAdapter:
         try:
             async with httpx.AsyncClient(
                 base_url=self.base_url,
-                headers=self._headers(token),
+                headers={**self._headers(token), **(headers or {})},
                 timeout=20.0,
             ) as client:
                 response = await client.request(method, path, params=params, json=json)

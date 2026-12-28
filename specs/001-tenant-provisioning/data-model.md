@@ -15,8 +15,8 @@ credenciales.
   referencias a secretos y snapshots de salud. Es estado de control multi-tenant.
 - **Base de cada tenant (Medusa)**: usuarios del Panel Usuario, roles, estados del pedido y datos de
   negocio. Un tenant, una base y un rol de base.
-- **Keygate, Convoy y n8n**: conservan sus propios objetos (customer/licencia, proyecto/fuentes,
-  proyecto/workflows). La plataforma guarda solo sus identificadores y referencias.
+- **Keygate, Convoy y n8n**: conservan sus propios objetos (customer/licencia, fuentes y
+  subscriptions, workflows y credencial). La plataforma guarda solo sus identificadores y referencias.
 - **Gestor de secretos**: conserva los valores generados. La base de plataforma guarda únicamente
   referencias.
 
@@ -45,8 +45,8 @@ conservan para auditoría y trazabilidad.
 | `slug` | varchar(48) | NOT NULL; único globalmente; `^[a-z0-9]([a-z0-9-]*[a-z0-9])?$`; longitud 3–48. |
 | `name` | varchar(255) | NOT NULL; obligatorio; puede repetirse entre tenants. |
 | `country_code` | char(2) | NOT NULL; uno de `AR`, `CL`, `PE`, `BO`. |
-| `plan_code` | varchar(64) | NOT NULL; código de plan validado contra Keygate durante el provisioning. |
-| `status` | enum | `provisioning`, `active`, `provisioning_failed`, `suspended` (reservado para SPEC-005/SPEC-008). |
+| `plan_code` | varchar(64) | NOT NULL; código de plan validado contra Keygate antes de crear el tenant (SPEC-008). |
+| `status` | enum | `provisioning`, `active`, `provisioning_failed`, `suspending`, `suspended`, `reactivating` (los tres de SPEC-008). |
 | `created_by` | varchar(255) | Subject del operador autenticado que inició el alta. |
 | `created_at` | timestamptz | NOT NULL. |
 | `updated_at` | timestamptz | NOT NULL. |
@@ -112,7 +112,7 @@ retry copia el `request_snapshot`, no cambia los datos del tenant y usa una nuev
 |---|---|---|
 | `id` | UUID | PK. |
 | `attempt_id` | UUID | FK a `provisioning_attempts.id`; NOT NULL. |
-| `step_key` | varchar(64) | Identificador en inglés del paso; por ejemplo `keygate_customer`, `convoy_project`, `n8n_project`, `medusa_instance`, `initial_users`, `health_check`. |
+| `step_key` | varchar(64) | Identificador en inglés del paso; por ejemplo `keygate_customer`, `convoy_project`, `n8n_credential`, `medusa_instance`, `initial_users`, `notifications_setup`, `health_check`. |
 | `step_order` | smallint | Orden de ejecución. |
 | `status` | enum | `pending`, `running`, `succeeded`, `failed`, `skipped`, `rolled_back`, `rollback_failed`. |
 | `started_at` | timestamptz | Nulo hasta iniciar. |
@@ -156,22 +156,23 @@ Tipos de recurso previstos:
 |---|---|---|
 | `keygate_customer` | `customer` | Paso de Keygate. |
 | `keygate_license` | `license:<plan_code>` | Paso de Keygate. |
-| `convoy_project` | `project` | Paso de Convoy. |
+| `convoy_project` | `project` | Paso de Convoy. Referencia al proyecto compartido: el rollback no lo elimina. |
 | `convoy_source` | `source:<channel>` | Un source por canal seleccionado. |
 | `convoy_endpoint` | `endpoint` | Endpoint del tenant en Convoy. |
 | `convoy_subscription` | `subscription:<channel>` | Una subscription por canal. |
-| `n8n_project` | `project` | Paso de n8n. |
+| `n8n_credential` | `credential` | Paso de n8n. |
 | `n8n_workflow` | `workflow:<channel>` | Un workflow plantilla clonado por canal. |
 | `tenant_db` | `database` | Paso de PostgreSQL/Medusa. |
 | `tenant_db_role` | `app_role` | Paso de PostgreSQL/Medusa. |
 | `medusa_instance` | `instance` | Paso de Medusa. |
 | `panel_user` | `user:<email>` | Usuario inicial del Panel Usuario. |
 | `proxy_route` | `medusa_admin` | Ruta de subdominio del tenant. |
+| `notifications` | `gateway` | Paso `notifications_setup` (SPEC-004). |
 | `redis_index` | `redis_db_index` | Asignación del DB index de Redis. |
 
 El campo `metadata` puede incluir versión de plantilla, nombre del contenedor o nombre de la base;
 nunca valores de secretos. Las referencias cruzadas que expone la API (`keygate_customer_id`,
-`convoy_project_id`, `n8n_project_id`, `medusa_instance_id`) se derivan de estas filas.
+`convoy_project_id`, `n8n_credential_id`, `medusa_instance_id`) se derivan de estas filas.
 
 ### `secret_references`
 
@@ -180,7 +181,7 @@ nunca valores de secretos. Las referencias cruzadas que expone la API (`keygate_
 | `id` | UUID | PK. |
 | `tenant_id` | UUID | FK a `tenants.id`; NOT NULL. |
 | `attempt_id` | UUID | FK a `provisioning_attempts.id`; NOT NULL. |
-| `secret_name` | varchar(128) | Nombre lógico; por ejemplo `tenant_db_password`, `medusa_jwt_secret`, `medusa_cookie_secret`, `keygate_license_key`, `initial_user_password:<external_user_id>`. |
+| `secret_name` | varchar(128) | Nombre lógico; por ejemplo `tenant_db_password`, `medusa_jwt_secret`, `medusa_cookie_secret`, `keygate_license_key`, `notifications_gateway_token`, `tracking_link_secret`. |
 | `store_reference` | varchar(255) | Nombre/ubicación en el gestor de secretos; nunca el valor. |
 | `version` | integer | Versión de la referencia. |
 | `status` | enum | `active`, `deleted`. |
@@ -211,13 +212,12 @@ en el Documento Técnico: Medusa `/health`, Convoy `/health`, n8n `/healthz` y K
 
 - **Usuario del Panel Usuario**: entidad de la identidad de Medusa del tenant. Atributos de negocio:
   email, rol (`admin`, `write`, `read`), estado y obligación de cambio de contraseña. La base de
-  plataforma guarda una referencia en `tenant_resources` (`panel_user`) y el secret name de la
-  contraseña temporal; no guarda la contraseña, su hash ni el token de Medusa.
+  plataforma guarda una referencia en `tenant_resources` (`panel_user`); no guarda la contraseña, su hash ni el token de Medusa.
 - **Licencia**: entidad de Keygate. Incluye plan, entitlements y estado. La plataforma guarda la
   referencia (`keygate_license`) y la referencia al secreto de la licencia si el proveedor la
   devuelve.
-- **Componentes del tenant**: la base Medusa, el contenedor Medusa, los objetos de Convoy, el
-  proyecto de n8n y la ruta del proxy se representan en `tenant_resources` con sus referencias
+- **Componentes del tenant**: la base Medusa, el contenedor Medusa, los objetos de Convoy, los
+  de n8n y la ruta del proxy se representan en `tenant_resources` con sus referencias
   externas. El estado de negocio de cada componente permanece en el proveedor.
 
 ## Transiciones de estado
@@ -233,8 +233,8 @@ en el Documento Técnico: Medusa `/health`, Convoy `/health`, n8n `/healthz` y K
 - `active`: todos los pasos terminaron y los healthchecks finales pasaron.
 - `provisioning_failed`: al menos un paso falló. Se registra de inmediato, sin esperar el rollback, y
   el tenant permanece en este estado mientras la limpieza sigue en segundo plano.
-- `suspended`: reservado para la baja por impago de SPEC-005/SPEC-008; no se produce en esta
-  funcionalidad.
+- `suspending`, `suspended` y `reactivating`: los usa la suspensión manual de SPEC-008; no se producen en
+  esta funcionalidad. Ver [`005-license-suspension`](../005-license-suspension/data-model.md).
 
 No se permite el alta de un tenant con un slug existente. Un retry solo pasa por `provisioning`; no
 se vuelve a crear la fila del tenant.
@@ -280,7 +280,7 @@ intenta revertir un paso ya ejecutado. Los detalles por recurso de la limpieza s
 | Recurso externo único por tenant y tipo. | Clave lógica + índice parcial único de recursos activos; adaptadores find-or-create. |
 | Canal no seleccionado no provisionado. | El paso de Convoy/n8n itera solo sobre `tenant_channels`; el adaptador no crea fuentes para canales ausentes. |
 | Canal sin credenciales. | El alta crea la configuración de canal con `credential_status = pending_credentials`; no accede a credenciales. |
-| Plan inválido. | Keygate valida el plan durante el paso; el error se registra y se dispara rollback. |
+| Plan inválido. | Se valida en Keygate antes de crear el tenant (SPEC-008); la solicitud se rechaza. |
 | Reintento sin duplicar. | La limpieza debe terminar antes del retry; los adaptadores son idempotentes y los nombres de recurso se derivan del slug/canal. |
 
 ## Convenciones de nombres y asignación
@@ -289,8 +289,9 @@ intenta revertir un paso ya ejecutado. Los detalles por recurso de la limpieza s
 - **Base del tenant**: `medusa_<slug con guiones reemplazados por guiones bajos>` en el servidor de
   tenants; el nombre nunca supera 63 caracteres.
 - **Contenedor Medusa**: `medusa-backend-<slug>`.
-- **Proyecto Convoy**: `tenant-<slug>`; sources y subscriptions incluyen `<slug>-<channel>`.
-- **Proyecto n8n**: `tenant-<slug>`; workflows incluyen `<slug>-<channel>`.
+- **Convoy**: proyecto compartido `platform-ingestion`; sources, endpoints y subscriptions empiezan con
+  `<slug>-<channel>`.
+- **n8n**: credencial `medusa-<slug>`; workflows `<slug>-<channel>-workflow`.
 - **DB index de Redis**: entero asignado del rango disponible (1–15 reservando 0 para la
   plataforma). Si no hay índices disponibles, el provisioning falla con un error explícito y se
   propone pasar a key prefix en una etapa posterior.

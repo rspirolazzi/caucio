@@ -24,6 +24,11 @@ dist/
 build/
 .medusa/
 .next/
+next-env.d.ts
+*.tsbuildinfo
+test-results/
+playwright-report/
+.e2e/
 coverage/
 
 # Local secrets and credentials

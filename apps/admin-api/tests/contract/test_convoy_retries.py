@@ -30,7 +30,7 @@ def _context() -> ProvisioningContext:
 @pytest.mark.asyncio
 async def test_project_defaults_are_exponential_five_retries_thirty_seconds() -> None:
     respx.get("http://convoy.test/api/v1/projects").mock(
-        return_value=httpx.Response(404)
+        return_value=httpx.Response(200, json={"data": []})
     )
     create = respx.post("http://convoy.test/api/v1/projects").mock(
         return_value=httpx.Response(201, json={"data": {"project": {"uid": "project-1"}}})
@@ -40,7 +40,7 @@ async def test_project_defaults_are_exponential_five_retries_thirty_seconds() ->
         token="personal",
         retry_policy={"type": "exponential", "duration": 30, "retry_count": 5},
     )
-    await adapter.ensure_project(_context())
+    await adapter.ensure_project()
     body = json.loads(create.calls[0].request.content)
     assert body["config"]["strategy"] == {
         "type": "exponential",
@@ -59,8 +59,11 @@ async def test_subscription_override_uses_channel_profile_retry_policy() -> None
     respx.get("http://convoy.test/api/v1/projects/project-1/subscriptions").mock(
         return_value=httpx.Response(200, json={"items": []})
     )
-    create = respx.post("http://convoy.test/api/v1/projects/project-1/subscriptions").mock(
+    respx.post("http://convoy.test/api/v1/projects/project-1/subscriptions").mock(
         return_value=httpx.Response(201, json={"data": {"subscription": {"uid": "sub-1"}}})
+    )
+    update = respx.put("http://convoy.test/api/v1/projects/project-1/subscriptions/sub-1").mock(
+        return_value=httpx.Response(202, json={"data": {"uid": "sub-1"}})
     )
     adapter = ConvoyAdapter(base_url="http://convoy.test", token="personal")
     await adapter.ensure_subscription(
@@ -70,7 +73,7 @@ async def test_subscription_override_uses_channel_profile_retry_policy() -> None
         Channel.RAPPI,
         ctx=_context(),
         retry_policy=profile.retry_policy,
-        project_token="project-key",
     )
-    body = json.loads(create.calls[0].request.content)
-    assert body["config"]["strategy"] == profile.retry_policy
+    # Convoy only stores the retries of a subscription when it is updated.
+    body = json.loads(update.calls[0].request.content)
+    assert body["retry_config"] == {**profile.retry_policy, "duration": "30s"}

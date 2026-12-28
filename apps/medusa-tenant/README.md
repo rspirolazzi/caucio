@@ -50,12 +50,18 @@ REDIS_URL
 JWT_SECRET, COOKIE_SECRET
 MEDUSA_INTERNAL_TOKEN
 MEDUSA_BACKEND_URL
+TENANT_ID, TENANT_SLUG, MERCHANT_NAME
+NOTIFICATIONS_GATEWAY_URL, NOTIFICATIONS_GATEWAY_TOKEN
+TRACKING_BASE_URL, TRACKING_LINK_SECRET
 ```
 
-`DATABASE_PASSWORD`, `JWT_SECRET`, `COOKIE_SECRET` y `MEDUSA_INTERNAL_TOKEN` se inyectan desde el
-gestor de secretos. El token interno es único por tenant y protege las rutas `/internal/*`
+`DATABASE_PASSWORD`, `JWT_SECRET`, `COOKIE_SECRET`, `MEDUSA_INTERNAL_TOKEN`,
+`NOTIFICATIONS_GATEWAY_TOKEN` y `TRACKING_LINK_SECRET` se inyectan desde el gestor de secretos. El token interno es único por tenant y protege las rutas `/internal/*`
 (`panel-users`, `orders` y `orders/alerts`). El n8n del tenant lo consume mediante una credencial
 de header; no se guarda en la base de plataforma ni en el workflow.
+
+`MERCHANT_NAME` es el nombre inicial del comercio. El vigente está en `merchant_profile` y se cambia con
+`PUT /internal/merchant-profile`, que funciona también con el tenant suspendido.
 
 ## Desarrollo y build
 
@@ -65,6 +71,16 @@ npm install
 npm run db:migrate
 npm run dev
 ```
+
+- `medusa db:migrate` solo ejecuta las migraciones de los módulos de Medusa. Las de `src/migrations` las
+  aplica después `src/scripts/migrate.ts`, que registra cada una en la tabla `tenant_migrations`. El
+  contenedor ejecuta los dos pasos en cada arranque.
+- `@mikro-orm/*` debe tener la versión exacta que usa Medusa. Al actualizar Medusa, actualizar ambas;
+  `tests/unit/test_medusa_build.py` de `apps/admin-api` falla si difieren.
+- Generar `package-lock.json` con el npm de Node 22, el de la imagen. Con otra versión, `npm ci` puede
+  rechazarlo.
+- El primer arranque crea todo el esquema y tarda más de un minuto con 1 CPU; los siguientes, unos 20
+  segundos.
 
 Para construir la imagen que usa el control plane:
 
@@ -86,7 +102,8 @@ son la base; los estados custom se agregan como versiones nuevas del catálogo.
 
 El upsert se apoya en la restricción única parcial `(channel, external_order_id)`. Un mismo número
 de pedido en canales distintos es un pedido distinto. Los ítems se sincronizan con el módulo Order
-de Medusa; los campos de canal se actualizan en la misma transacción lógica del request.
+de Medusa: se reconocen por `external_item_id` y el pedido queda con los del último evento que los
+informe; los campos de canal se actualizan en la misma transacción lógica del request.
 
 ## Límites actuales
 
@@ -119,3 +136,42 @@ versión e historial. Los roles `admin` y `write` pueden transitar; `read` solo 
 La implementación ya no requiere una migración de código por tenant para los estados custom: son
 versiones de datos del catálogo. Los perfiles reales de mapeo de los partners siguen en SPEC-007; el
 perfil `test-v1` se parametriza en n8n y Medusa conserva `mapping_version`.
+
+## Notificaciones (SPEC-004)
+
+`Migration20260101000003.ts` agrega los eventos, los envíos, los consumidores con sus preferencias, los
+canales y los enlaces de seguimiento. Cada cambio de estado guarda su evento en la misma transacción y
+`services/notifications/dispatcher.ts` crea los envíos y los manda al gateway de `admin-api`. Este
+contenedor nunca recibe la clave de Novu ni guarda credenciales de proveedores.
+
+| Rutas | Uso | Acceso |
+|---|---|---|
+| `/internal/notifications/channels` | Credenciales, estado y prueba de cada canal | `admin` |
+| `/internal/notifications/deliveries` | Qué se envió y qué falló | `admin` |
+| `/internal/notifications/me/preferences` | Email de avisos de cada persona | `admin`, `write` |
+| `/internal/notifications/orders/{id}/tracking-link` | Enlace para el consumidor | `admin`, `write` |
+| `/internal/notifications/ingestion-failures` | Informe de fallos de ingesta | Solo la plataforma |
+| `/public/tracking` | Pedido, preferencias y Telegram del consumidor | Token del enlace |
+
+| Job | Frecuencia | Función |
+|---|---|---|
+| `notification-dispatch` | Cada minuto | Retoma lo pendiente y registra cuánto espera |
+| `notification-retention` | Diaria, 06:30 UTC | Borra lo cerrado hace más de 90 días y los contactos sin uso |
+
+La operación está en [`docs/runbooks/notifications.md`](../../docs/runbooks/notifications.md).
+
+## Suspensión (SPEC-008)
+
+`GET` y `PUT /internal/access` leen y cambian el estado de acceso, solo con el token interno.
+`Migration20260101000004.ts` lo guarda en `tenant_access`, así que se conserva al reiniciar.
+
+Un middleware global (`src/api/middlewares.ts`) lo consulta en cada pedido. Con el acceso bloqueado:
+
+| Ruta | Respuesta |
+|---|---|
+| `/health`, `/internal/access` | Normal |
+| `/public/*` | `404`, sin mencionar la suspensión |
+| `/internal/*` de la plataforma | Se puede leer; las escrituras reciben `503` y Convoy las conserva |
+| Lo demás, también con una sesión abierta | `403 TENANT_SUSPENDED` |
+
+Si no puede leer el estado, responde `503`. Una ruta nueva queda bloqueada por defecto.

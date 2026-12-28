@@ -14,8 +14,9 @@ class Base(DeclarativeBase):
     pass
 
 
-def enum_type(enum_cls: type[EnumT], name: str) -> SAEnum:
+def enum_type(enum_cls: type[EnumT], name: str, *, length: int | None = None) -> SAEnum:
     """Store Python enums as portable constrained VARCHAR columns."""
+    options = {} if length is None else {"length": length}
     return SAEnum(
         enum_cls,
         name=name,
@@ -23,6 +24,7 @@ def enum_type(enum_cls: type[EnumT], name: str) -> SAEnum:
         create_constraint=True,
         validate_strings=True,
         values_callable=lambda obj: [item.value for item in obj],
+        **options,
     )
 
 

@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import uuid
+from functools import cached_property
 from pathlib import Path
 from typing import Any
 
@@ -72,8 +73,11 @@ class DockerSecretStore:
     """
 
     def __init__(self) -> None:
-        self._client = docker.from_env()
         self._cache: dict[str, str] = {}
+
+    @cached_property
+    def _client(self) -> Any:
+        return docker.from_env()
 
     async def put(self, name: str, value: str) -> SecretRef:
         def _create() -> tuple[str, int]:

@@ -1,0 +1,172 @@
+:root {
+  color-scheme: light dark;
+  --text: light-dark(#1c1b1a, #f1efec);
+  --muted: light-dark(#5f5b56, #b0aba4);
+  --surface: light-dark(#ffffff, #262422);
+  --page: light-dark(#f5f3ef, #181716);
+  --line: light-dark(#ddd8d0, #45413c);
+  --accent: light-dark(#0b6b4f, #5cc9a3);
+  font-family: system-ui, sans-serif;
+  line-height: 1.5;
+}
+
+body {
+  margin: 0;
+  background: var(--page);
+  color: var(--text);
+}
+
+main {
+  max-width: 34rem;
+  margin: 0 auto;
+  padding: 2rem 1rem;
+  overflow-wrap: anywhere;
+}
+
+h1 {
+  margin: 0 0 1.5rem;
+  font-size: 1.5rem;
+  line-height: 1.25;
+}
+
+h2 {
+  margin: 0 0 0.5rem;
+  font-size: 0.9rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+p {
+  margin: 0;
+}
+
+.muted,
+.merchant,
+time {
+  color: var(--muted);
+}
+
+.status {
+  margin-bottom: 2rem;
+  padding: 1.25rem;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 0.75rem;
+}
+
+.status-label {
+  font-size: 1.6rem;
+  font-weight: 700;
+  line-height: 1.25;
+  color: var(--accent);
+}
+
+.history {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.history li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0 1rem;
+  padding: 0.75rem 0;
+  border-top: 1px solid var(--line);
+}
+
+.history li:first-child {
+  font-weight: 600;
+}
+
+.history time {
+  font-weight: 400;
+}
+
+button {
+  margin-top: 1rem;
+  padding: 0.7rem 1.25rem;
+  border: 0;
+  border-radius: 0.5rem;
+  background: var(--accent);
+  color: var(--page);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+button:focus-visible {
+  outline: 3px solid var(--text);
+  outline-offset: 2px;
+}
+
+.preferences {
+  margin-top: 2.5rem;
+}
+
+fieldset {
+  margin: 0;
+  padding: 1rem 0;
+  border: 0;
+  border-top: 1px solid var(--line);
+}
+
+legend {
+  float: left;
+  width: 100%;
+  margin-bottom: 0.25rem;
+  padding: 0;
+  font-weight: 600;
+}
+
+.option {
+  display: flex;
+  clear: both;
+  align-items: center;
+  gap: 0.6rem;
+  min-height: 2.5rem;
+  cursor: pointer;
+}
+
+.option input {
+  flex: none;
+  width: 1.15rem;
+  height: 1.15rem;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.channels {
+  padding-left: 1.75rem;
+}
+
+.telegram {
+  margin-bottom: 1rem;
+  padding: 1rem;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 0.75rem;
+}
+
+.telegram a {
+  display: inline-block;
+  margin: 0.75rem 0;
+  color: var(--accent);
+  font-weight: 600;
+}
+
+button.secondary {
+  border: 1px solid var(--accent);
+  background: transparent;
+  color: var(--accent);
+}
+
+button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+[role="status"]:not(:empty) {
+  margin-top: 0.75rem;
+}

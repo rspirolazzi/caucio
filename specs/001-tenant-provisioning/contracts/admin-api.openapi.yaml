@@ -55,7 +55,7 @@ paths:
         '403':
           $ref: '#/components/responses/Forbidden'
         '409':
-          description: Conflicto de slug o de idempotencia.
+          description: Conflicto de slug o de idempotencia, o más canales que los del plan (`PLAN_SOURCE_LIMIT_EXCEEDED`).
           content:
             application/problem+json:
               schema:
@@ -254,7 +254,7 @@ components:
   schemas:
     TenantStatus:
       type: string
-      enum: [provisioning, active, provisioning_failed, suspended]
+      enum: [provisioning, active, provisioning_failed, suspending, suspended, reactivating]
     AttemptStatus:
       type: string
       enum: [queued, running, succeeded, failed]
@@ -350,18 +350,6 @@ components:
           $ref: '#/components/schemas/Channel'
         credential_status:
           $ref: '#/components/schemas/CredentialStatus'
-    PanelUserSummary:
-      type: object
-      required: [email, role, status]
-      properties:
-        email:
-          type: string
-          format: email
-        role:
-          $ref: '#/components/schemas/Role'
-        status:
-          type: string
-          enum: [pending, active, removed]
     ComponentReferences:
       type: object
       properties:
@@ -374,7 +362,7 @@ components:
         convoy_project_id:
           type: string
           nullable: true
-        n8n_project_id:
+        n8n_credential_id:
           type: string
           nullable: true
         medusa_instance_id:
@@ -583,14 +571,10 @@ components:
       allOf:
         - $ref: '#/components/schemas/TenantSummary'
         - type: object
-          required: [component_references, panel_users, health]
+          required: [component_references, health]
           properties:
             component_references:
               $ref: '#/components/schemas/ComponentReferences'
-            panel_users:
-              type: array
-              items:
-                $ref: '#/components/schemas/PanelUserSummary'
             health:
               type: array
               items:

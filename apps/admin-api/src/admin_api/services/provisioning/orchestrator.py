@@ -4,7 +4,7 @@ import time
 import uuid
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -17,6 +17,7 @@ from admin_api.core.metrics import (
 )
 from admin_api.db.base import utcnow
 from admin_api.domain.channels import Channel
+from admin_api.domain.licensing import LicenseAuditAction, LicenseAuditOutcome
 from admin_api.domain.provisioning import (
     AttemptStatus,
     CleanupStatus,
@@ -33,9 +34,12 @@ from admin_api.integrations.protocols import (
     ProvisioningContext,
     SecretRef,
     UserSpec,
+    medusa_internal_url,
 )
 from admin_api.services.ingestion.channel_profiles import get_channel_profile
 from admin_api.services.ingestion.source_config import ensure_source_config
+from admin_api.services.licensing.audit import record_audit
+from admin_api.services.notifications.lifecycle import register_tenant
 from admin_api.services.provisioning.allocation import allocate_redis_index
 from admin_api.services.provisioning.health import record_health_results
 from admin_api.services.provisioning.state import (
@@ -52,6 +56,11 @@ from admin_api.services.provisioning.steps import (
 logger = get_logger(__name__)
 
 
+GATEWAY_TOKEN_SECRET = "notifications_gateway_token"
+TRACKING_LINK_SECRET = "tracking_link_secret"
+NOTIFICATION_SECRETS = (GATEWAY_TOKEN_SECRET, TRACKING_LINK_SECRET)
+
+
 class ProvisioningFailed(Exception):
     def __init__(self, attempt_id: uuid.UUID, code: str, message: str) -> None:
         super().__init__(message)
@@ -60,7 +69,7 @@ class ProvisioningFailed(Exception):
         self.message = message
 
 
-def _context(tenant: Tenant, attempt: ProvisioningAttempt, settings: Settings) -> ProvisioningContext:
+def build_context(tenant: Tenant, attempt: ProvisioningAttempt, settings: Settings) -> ProvisioningContext:
     raw_channels = attempt.request_snapshot.get("channels", [])
     channels: list[Channel] = []
     for value in raw_channels:
@@ -115,32 +124,14 @@ async def _secret_value(
     return row, await stack.secret_store.read(row.store_reference)
 
 
-async def _project_token(session: AsyncSession, tenant_id: uuid.UUID, stack: Any) -> str | None:
-    from admin_api.domain.provisioning import SecretReference
-
-    result = await session.execute(
-        select(SecretReference)
-        .where(
-            SecretReference.tenant_id == tenant_id,
-            SecretReference.secret_name == "convoy_project_api_key",
-            SecretReference.status == "active",
-        )
-        .order_by(SecretReference.created_at.desc())
-    )
-    row = result.scalars().first()
-    if row is None:
-        return None
-    try:
-        return await stack.secret_store.read(row.store_reference)
-    except IntegrationError:
-        return None
-
-
 def _container_labels(ctx: ProvisioningContext) -> dict[str, str]:
     router = f"tenant-{ctx.slug}"
+    # The tracking API has its own route, with limits. Medusa ignores the case of a path.
+    private = "PathRegexp(`(?i)^/(internal|public)(/|$)`)"
+    host = f"{ctx.slug}.{ctx.platform_domain}"
     return {
         "traefik.enable": "true",
-        f"traefik.http.routers.{router}.rule": f"Host(`{ctx.slug}.{ctx.platform_domain}`)",
+        f"traefik.http.routers.{router}.rule": f"Host(`{host}`) && !{private}",
         f"traefik.http.routers.{router}.entrypoints": "web",
         f"traefik.http.services.{router}.loadbalancer.server.port": "9000",
     }
@@ -159,6 +150,7 @@ async def _step_prepare_secrets(
         "medusa_jwt_secret",
         "medusa_cookie_secret",
         "medusa_internal_token",
+        *NOTIFICATION_SECRETS,
     ):
         await ensure_secret(
             session,
@@ -214,7 +206,34 @@ async def _step_keygate_license(
         ),
         "keygate_customer",
     )
-    result = await stack.keygate.ensure_license(customer, ctx)
+    already_issued = await get_resource(
+        session,
+        attempt_id=attempt.id,
+        resource_type=ResourceType.KEYGATE_LICENSE,
+        resource_key="license",
+    )
+    try:
+        result = await stack.keygate.ensure_license(customer, ctx)
+    except IntegrationError as exc:
+        record_audit(
+            session,
+            tenant_id=tenant.id,
+            action=LicenseAuditAction.ISSUE,
+            outcome=LicenseAuditOutcome.FAILED,
+            actor=attempt.triggered_by or "unknown",
+            to_plan=tenant.plan_code,
+            error_code=exc.code,
+        )
+        raise
+    if already_issued is None:
+        record_audit(
+            session,
+            tenant_id=tenant.id,
+            action=LicenseAuditAction.ISSUE,
+            outcome=LicenseAuditOutcome.SUCCEEDED,
+            actor=attempt.triggered_by or "unknown",
+            to_plan=tenant.plan_code,
+        )
     await upsert_resource(
         session,
         tenant_id=tenant.id,
@@ -242,17 +261,10 @@ async def _step_convoy_project(
     stack: Any,
     ctx: ProvisioningContext,
 ) -> None:
-    ref = await stack.convoy.ensure_project(ctx)
-    project_api_key = ref.metadata.pop("project_api_key", None)
-    if project_api_key:
-        await ensure_secret(
-            session,
-            tenant_id=tenant.id,
-            attempt_id=attempt.id,
-            secret_store=stack.secret_store,
-            secret_name="convoy_project_api_key",
-            value=str(project_api_key),
-        )
+    # Two provisionings at the same time would create two projects with the same name.
+    if session.get_bind().dialect.name == "postgresql":
+        await session.execute(text("SELECT pg_advisory_xact_lock(hashtext('convoy_project'))"))
+    ref = await stack.convoy.ensure_project()
     await upsert_resource(
         session,
         tenant_id=tenant.id,
@@ -303,14 +315,12 @@ async def _step_convoy_endpoint(
     )
     if secret_row is None or not endpoint_secret:
         raise IntegrationError("PROVISIONING_STATE_MISSING", "Convoy endpoint secret is missing")
-    project_token = await _project_token(session, tenant.id, stack)
     ref = await stack.convoy.ensure_endpoint(
         project,
         channel,
         ctx=ctx,
         webhook_url=webhook_url,
         endpoint_secret=endpoint_secret,
-        project_token=project_token,
     )
     await upsert_resource(
         session,
@@ -361,14 +371,12 @@ async def _step_convoy_source(
         "n8n_workflow",
     )
     profile = get_channel_profile(channel)
-    project_token = await _project_token(session, tenant.id, stack)
     source = await stack.convoy.ensure_source(
         project,
         channel,
         ctx=ctx,
         profile=profile,
         hmac_secret=None,
-        project_token=project_token,
     )
     subscription = await stack.convoy.ensure_subscription(
         project,
@@ -377,7 +385,6 @@ async def _step_convoy_source(
         channel,
         ctx=ctx,
         retry_policy=profile.retry_policy,
-        project_token=project_token,
     )
     await upsert_resource(
         session,
@@ -419,7 +426,7 @@ async def _step_convoy_source(
     await session.commit()
 
 
-async def _step_n8n_project(
+async def _step_n8n_credential(
     session: AsyncSession,
     *,
     tenant: Tenant,
@@ -428,7 +435,6 @@ async def _step_n8n_project(
     ctx: ProvisioningContext,
     settings: Settings,
 ) -> None:
-    ref = await stack.n8n.ensure_project(ctx)
     token_row, token = await _secret_value(
         session,
         attempt_id=attempt.id,
@@ -438,9 +444,7 @@ async def _step_n8n_project(
     if token_row is None or not token:
         raise IntegrationError("PROVISIONING_STATE_MISSING", "Medusa internal token is missing")
     credential = await stack.n8n.ensure_credential(
-        ref,
         ctx,
-        name=f"medusa-{ctx.slug}",
         header_name=settings.medusa_internal_token_header,
         token=token,
     )
@@ -448,10 +452,10 @@ async def _step_n8n_project(
         session,
         tenant_id=tenant.id,
         attempt_id=attempt.id,
-        resource_type=ResourceType.N8N_PROJECT,
-        resource_key="project",
-        external_id=ref.external_id,
-        metadata={"credential_id": credential.external_id},
+        resource_type=ResourceType.N8N_CREDENTIAL,
+        resource_key="credential",
+        external_id=credential.external_id,
+        metadata=credential.metadata,
     )
 
 
@@ -464,17 +468,15 @@ async def _step_n8n_workflow(
     ctx: ProvisioningContext,
     channel: Channel,
 ) -> None:
-    project_row = await get_resource(
-        session,
-        attempt_id=attempt.id,
-        resource_type=ResourceType.N8N_PROJECT,
-        resource_key="project",
+    credential = _ref(
+        await get_resource(
+            session,
+            attempt_id=attempt.id,
+            resource_type=ResourceType.N8N_CREDENTIAL,
+            resource_key="credential",
+        ),
+        "n8n_credential",
     )
-    project = _ref(project_row, "n8n_project")
-    if project_row is None:
-        raise IntegrationError("PROVISIONING_STATE_MISSING", "n8n project is missing")
-    credential_id = (project_row.resource_metadata or {}).get("credential_id")
-    credential_ref = ExternalRef(str(credential_id)) if credential_id else None
     secret_row, endpoint_secret = await _secret_value(
         session,
         attempt_id=attempt.id,
@@ -484,10 +486,9 @@ async def _step_n8n_workflow(
     if secret_row is None or not endpoint_secret:
         raise IntegrationError("PROVISIONING_STATE_MISSING", "Convoy endpoint secret is missing")
     ref = await stack.n8n.ensure_workflow(
-        project,
         channel,
         ctx,
-        credential_ref=credential_ref,
+        credential_ref=credential,
         parameters={"convoy_endpoint_secret": endpoint_secret},
     )
     await upsert_resource(
@@ -542,15 +543,15 @@ async def _step_tenant_database(
     )
 
 
-async def _step_medusa_instance(
+async def build_medusa_spec(
     session: AsyncSession,
     *,
-    tenant: Tenant,
     attempt: ProvisioningAttempt,
     stack: Any,
     ctx: ProvisioningContext,
     settings: Settings,
-) -> None:
+) -> tuple[ContainerSpec, str]:
+    """Describe the tenant container and return it with its internal token."""
     db_resource = _ref(
         await get_resource(
             session,
@@ -593,10 +594,18 @@ async def _step_medusa_instance(
         secret_name="medusa_internal_token",
         stack=stack,
     )
+    gateway_token = await get_secret_reference(
+        session, attempt_id=attempt.id, secret_name=GATEWAY_TOKEN_SECRET
+    )
+    tracking_secret = await get_secret_reference(
+        session, attempt_id=attempt.id, secret_name=TRACKING_LINK_SECRET
+    )
     if (
         db_password is None
         or jwt_secret is None
         or cookie_secret is None
+        or gateway_token is None
+        or tracking_secret is None
         or internal_token_row is None
         or not internal_token
     ):
@@ -617,16 +626,38 @@ async def _step_medusa_instance(
             "DATABASE_USER": role_resource.external_id or "",
             "DATABASE_SSL": "false",
             "REDIS_URL": redis_url,
-            "MEDUSA_BACKEND_URL": f"http://{container_name}:9000",
+            "MEDUSA_BACKEND_URL": medusa_internal_url(ctx.slug),
+            "NOTIFICATIONS_GATEWAY_URL": settings.notifications_gateway_url,
+            "MERCHANT_NAME": ctx.tenant_name,
+            "TENANT_ID": str(ctx.tenant_id),
+            "TENANT_SLUG": ctx.slug,
+            "TRACKING_BASE_URL": settings.tracking_public_base_url,
         },
         secret_environment={
             "DATABASE_PASSWORD": _secret_ref(db_password),
             "JWT_SECRET": _secret_ref(jwt_secret),
             "COOKIE_SECRET": _secret_ref(cookie_secret),
             "MEDUSA_INTERNAL_TOKEN": _secret_ref(internal_token_row),
+            "NOTIFICATIONS_GATEWAY_TOKEN": _secret_ref(gateway_token),
+            "TRACKING_LINK_SECRET": _secret_ref(tracking_secret),
         },
         labels=_container_labels(ctx),
         network=settings.platform_docker_network,
+    )
+    return spec, internal_token
+
+
+async def _step_medusa_instance(
+    session: AsyncSession,
+    *,
+    tenant: Tenant,
+    attempt: ProvisioningAttempt,
+    stack: Any,
+    ctx: ProvisioningContext,
+    settings: Settings,
+) -> None:
+    spec, internal_token = await build_medusa_spec(
+        session, attempt=attempt, stack=stack, ctx=ctx, settings=settings
     )
     ref = await stack.medusa.ensure_instance(ctx, spec, internal_token=internal_token)
     await upsert_resource(
@@ -746,14 +777,29 @@ async def _step_initial_users(
                 "must_change_password": True,
             },
         )
-        await ensure_secret(
-            session,
-            tenant_id=tenant.id,
-            attempt_id=attempt.id,
-            secret_store=stack.secret_store,
-            secret_name=f"initial_user_password:{result.external_id}",
-            value=result.temporary_password,
-        )
+
+
+async def _step_notifications_setup(
+    session: AsyncSession, *, tenant: Tenant, attempt: ProvisioningAttempt, stack: Any
+) -> None:
+    _row, token = await _secret_value(
+        session, attempt_id=attempt.id, secret_name=GATEWAY_TOKEN_SECRET, stack=stack
+    )
+    if not token:
+        raise IntegrationError("PROVISIONING_STATE_MISSING", "The gateway token is missing")
+    await register_tenant(session, tenant_id=tenant.id, token=token)
+    await upsert_resource(
+        session,
+        tenant_id=tenant.id,
+        attempt_id=attempt.id,
+        resource_type=ResourceType.NOTIFICATIONS,
+        resource_key="gateway",
+        external_id=str(tenant.id),
+    )
+    await stack.traefik.upsert_tracking_page_route()
+    await stack.traefik.upsert_tracking_route(
+        tenant_slug=tenant.slug, upstream_url=medusa_internal_url(tenant.slug)
+    )
 
 
 async def _step_health_check(
@@ -846,8 +892,8 @@ async def _dispatch_step(
             channel=channel,
             settings=settings,
         )
-    elif step_key == "n8n_project":
-        await _step_n8n_project(
+    elif step_key == "n8n_credential":
+        await _step_n8n_credential(
             session, tenant=tenant, attempt=attempt, stack=stack, ctx=ctx, settings=settings
         )
     elif step_key.startswith("n8n_workflow:"):
@@ -890,6 +936,8 @@ async def _dispatch_step(
         await _step_initial_users(
             session, tenant=tenant, attempt=attempt, stack=stack, ctx=ctx
         )
+    elif step_key == "notifications_setup":
+        await _step_notifications_setup(session, tenant=tenant, attempt=attempt, stack=stack)
     elif step_key == "health_check":
         await _step_health_check(
             session, tenant=tenant, attempt=attempt, stack=stack, ctx=ctx
@@ -933,7 +981,7 @@ async def run_provisioning_attempt(
     if attempt.status == AttemptStatus.FAILED:
         return
 
-    ctx = _context(tenant, attempt, settings)
+    ctx = build_context(tenant, attempt, settings)
     attempt.status = AttemptStatus.RUNNING
     attempt.started_at = attempt.started_at or utcnow()
     if attempt.current_step is None:

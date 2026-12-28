@@ -12,13 +12,14 @@ from admin_api.integrations.health import HttpHealthProbe
 from admin_api.integrations.keygate import KeygateAdapter
 from admin_api.integrations.medusa import MedusaAdapter
 from admin_api.integrations.n8n import N8nAdapter
+from admin_api.integrations.novu import NovuAdapter
 from admin_api.integrations.postgres_admin import PostgresAdmin
 from admin_api.integrations.secrets import (
     DockerSecretStore,
     LocalFileSecretStore,
     MemorySecretStore,
 )
-from admin_api.integrations.traefik import TraefikRouteWriter
+from admin_api.integrations.traefik import TraefikRouteWriter, build_route_writer
 
 
 @dataclass
@@ -32,6 +33,7 @@ class IntegrationStack:
     secret_store: Any
     health_probe: HttpHealthProbe
     traefik: TraefikRouteWriter
+    novu: NovuAdapter
 
 
 @lru_cache
@@ -49,6 +51,24 @@ def _secret_token(value: Any) -> str | None:
     return value.get_secret_value()
 
 
+def build_novu_adapter(settings: Settings) -> Any:
+    """Build only the Novu adapter: the gateway does not need Docker or the other services."""
+    if settings.integrations_mode == "fake":
+        return build_integration_stack(settings).novu
+    return NovuAdapter(
+        base_url=settings.novu_base_url, secret_key=_secret_token(settings.novu_secret_key)
+    )
+
+
+def build_keygate_adapter(settings: Settings) -> KeygateAdapter:
+    return KeygateAdapter(
+        base_url=settings.keygate_base_url,
+        token=_secret_token(settings.keygate_api_token),
+        product_id=settings.keygate_product_id,
+        license_email=settings.keygate_license_email,
+    )
+
+
 def build_integration_stack(settings: Settings) -> Any:
     if settings.integrations_mode == "fake":
         return _cached_fake_stack(
@@ -63,10 +83,7 @@ def build_integration_stack(settings: Settings) -> Any:
     else:
         secret_store = MemorySecretStore()
 
-    keygate = KeygateAdapter(
-        base_url=settings.keygate_base_url,
-        token=_secret_token(settings.keygate_api_token),
-    )
+    keygate = build_keygate_adapter(settings)
     convoy = ConvoyAdapter(
         base_url=settings.convoy_base_url,
         token=_secret_token(settings.convoy_personal_token),
@@ -88,11 +105,6 @@ def build_integration_stack(settings: Settings) -> Any:
     docker_runtime = DockerRuntime(secret_store)
     medusa = MedusaAdapter(settings, docker_runtime)
     health_probe = HttpHealthProbe(settings, medusa)
-    traefik = TraefikRouteWriter(
-        dynamic_dir=settings.traefik_dynamic_dir or "/tmp/traefik-dynamic",
-        webhooks_host=settings.webhooks_host or f"webhooks.{settings.platform_domain}",
-        convoy_internal_url=settings.convoy_internal_url,
-    )
     return IntegrationStack(
         keygate=keygate,
         convoy=convoy,
@@ -102,5 +114,6 @@ def build_integration_stack(settings: Settings) -> Any:
         medusa=medusa,
         secret_store=secret_store,
         health_probe=health_probe,
-        traefik=traefik,
+        traefik=build_route_writer(settings),
+        novu=build_novu_adapter(settings),
     )

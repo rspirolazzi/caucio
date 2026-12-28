@@ -2,7 +2,7 @@
 
 Esta carpeta contiene una plantilla por canal (`pedidosya.json`, `rappi.json`,
 `mercado_libre.json`, `glovo.json`, `uber_eats.json`, `cabify.json`). El `N8nAdapter` crea un
-workflow por tenant/canal en el proyecto de n8n del tenant, sustituye los placeholders y activa el
+workflow por tenant/canal en la instancia compartida de n8n, sustituye los placeholders y activa el
 workflow. El hash del contenido original se registra como `template_version` en el recurso del
 workflow.
 

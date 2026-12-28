@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import uuid
 from datetime import datetime
 from typing import Literal
 
@@ -19,11 +20,14 @@ class InitialUser(BaseModel):
     role: PanelUserRole
 
 
+CountryCode = Literal["AR", "CL", "PE", "BO"]
+
+
 class TenantCreateRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
     name: str = Field(min_length=1, max_length=255)
-    country_code: Literal["AR", "CL", "PE", "BO"]
+    country_code: CountryCode
     plan_code: str = Field(min_length=1, max_length=64)
     channels: list[Channel] = Field(min_length=1)
     initial_users: list[InitialUser] = Field(default_factory=list, max_length=3)
@@ -53,24 +57,34 @@ class TenantCreateRequest(BaseModel):
         return value
 
 
+class TenantRenameRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    name: str = Field(min_length=1, max_length=255)
+    expected_name: str = Field(description="The name that the operator was seeing.")
+
+
+class TenantName(BaseModel):
+    tenant_id: uuid.UUID
+    name: str
+    slug: str
+
+
 class ChannelState(BaseModel):
     channel: Channel
     credential_status: CredentialStatus
     webhook_url: str | None = None
     ingestion_status: SourceConfigStatus | None = None
-
-
-class PanelUserSummary(BaseModel):
-    email: str
-    role: PanelUserRole
-    status: Literal["pending", "active", "removed"]
+    template_version: str | None = Field(
+        default=None, description="Null in the older channels, until the next reconciliation."
+    )
 
 
 class ComponentReferences(BaseModel):
     keygate_customer_id: str | None = None
     keygate_license_id: str | None = None
     convoy_project_id: str | None = None
-    n8n_project_id: str | None = None
+    n8n_credential_id: str | None = None
     medusa_instance_id: str | None = None
     medusa_database_name: str | None = None
     redis_db_index: int | None = None
@@ -82,6 +96,10 @@ class HealthCheck(BaseModel):
     checked_at: datetime
     latency_ms: int | None = None
     error_code: str | None = None
+
+
+class HealthCheckList(BaseModel):
+    items: list[HealthCheck]
 
 
 class ProvisioningStep(BaseModel):
@@ -152,5 +170,34 @@ class TenantSummary(BaseModel):
 
 class TenantDetail(TenantSummary):
     component_references: ComponentReferences
-    panel_users: list[PanelUserSummary]
     health: list[HealthCheck]
+
+
+class TenantListItem(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    tenant_id: uuid.UUID
+    name: str
+    slug: str
+    country_code: str
+    plan_code: str
+    status: TenantStatus
+    created_at: datetime
+    channels_active: int = Field(description="Channels with their secret, except disabled ones.")
+    channels_total: int
+
+
+class TenantPage(BaseModel):
+    items: list[TenantListItem]
+    page: int
+    page_size: int
+    total: int
+
+
+class Plan(BaseModel):
+    code: str
+    max_sources: int | None = Field(description="Null if the plan has no valid limit.")
+
+
+class PlanList(BaseModel):
+    items: list[Plan]

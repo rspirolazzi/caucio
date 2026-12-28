@@ -40,6 +40,45 @@ class ErrorCode:
     STATE_REPLACEMENT_NOT_ALLOWED = "STATE_REPLACEMENT_NOT_ALLOWED"
     STATE_KEY_CONFLICT = "STATE_KEY_CONFLICT"
     STATE_CATALOG_VERSION_CONFLICT = "STATE_CATALOG_VERSION_CONFLICT"
+    TENANT_SUSPENDED = "TENANT_SUSPENDED"
+    INVALID_RECIPIENT = "INVALID_RECIPIENT"
+    DELIVERY_NOT_FOUND = "DELIVERY_NOT_FOUND"
+    PROVIDER_UNAVAILABLE = "PROVIDER_UNAVAILABLE"
+    PROVIDER_REJECTED = "PROVIDER_REJECTED"
+    INVALID_TENANT_STATUS = "INVALID_TENANT_STATUS"
+    LICENSE_OPERATION_IN_PROGRESS = "LICENSE_OPERATION_IN_PROGRESS"
+    LICENSE_OPERATION_INCOMPLETE = "LICENSE_OPERATION_INCOMPLETE"
+    LICENSE_OPERATION_NOT_RETRYABLE = "LICENSE_OPERATION_NOT_RETRYABLE"
+    LICENSE_OPERATION_NOT_FOUND = "LICENSE_OPERATION_NOT_FOUND"
+    LICENSE_REVOKED = "LICENSE_REVOKED"
+    LICENSE_MISSING = "LICENSE_MISSING"
+    PLAN_SOURCE_LIMIT_EXCEEDED = "PLAN_SOURCE_LIMIT_EXCEEDED"
+    PLAN_NOT_FOUND = "PLAN_NOT_FOUND"
+    PLAN_LIMIT_MISSING = "PLAN_LIMIT_MISSING"
+    LICENSE_SERVICE_UNAVAILABLE = "LICENSE_SERVICE_UNAVAILABLE"
+    NOT_FOUND = "NOT_FOUND"
+    INVALID_CREDENTIALS = "INVALID_CREDENTIALS"
+    SETUP_REQUIRED = "SETUP_REQUIRED"
+    SETUP_NOT_PENDING = "SETUP_NOT_PENDING"
+    INVALID_ORIGIN = "INVALID_ORIGIN"
+    WEAK_PASSWORD = "WEAK_PASSWORD"
+    INVALID_CODE = "INVALID_CODE"
+    PASSWORD_CHANGE_REQUIRED = "PASSWORD_CHANGE_REQUIRED"
+    LAST_ADMIN = "LAST_ADMIN"
+    OPERATOR_ALREADY_EXISTS = "OPERATOR_ALREADY_EXISTS"
+    OPERATOR_NOT_FOUND = "OPERATOR_NOT_FOUND"
+    STALE_DATA = "STALE_DATA"
+    TENANT_INSTANCE_OUTDATED = "TENANT_INSTANCE_OUTDATED"
+    TENANT_INSTANCE_UNAVAILABLE = "TENANT_INSTANCE_UNAVAILABLE"
+    USER_ALREADY_EXISTS = "USER_ALREADY_EXISTS"
+    MAX_USERS_REACHED = "MAX_USERS_REACHED"
+    PANEL_USER_NOT_FOUND = "PANEL_USER_NOT_FOUND"
+    CHANNEL_ALREADY_ADDED = "CHANNEL_ALREADY_ADDED"
+    LAST_CHANNEL = "LAST_CHANNEL"
+    CHANNEL_CHANGE_UNFINISHED = "CHANNEL_CHANGE_UNFINISHED"
+    CHANNEL_CHANGE_NOT_RETRYABLE = "CHANNEL_CHANGE_NOT_RETRYABLE"
+    CHANNEL_CHANGE_NOT_FOUND = "CHANNEL_CHANGE_NOT_FOUND"
+    TENANT_NOT_ACTIVE = "TENANT_NOT_ACTIVE"
 
 
 class AppError(Exception):
@@ -61,20 +100,27 @@ class AppError(Exception):
 
 
 class UnauthorizedError(AppError):
-    def __init__(self, detail: str = "Authentication is required") -> None:
+    def __init__(
+        self, detail: str = "Authentication is required", *, code: str = ErrorCode.UNAUTHORIZED
+    ) -> None:
         super().__init__(
             status_code=401,
-            code=ErrorCode.UNAUTHORIZED,
+            code=code,
             detail=detail,
             title="Unauthorized",
         )
 
 
 class ForbiddenError(AppError):
-    def __init__(self, detail: str = "The operator lacks the required permission") -> None:
+    def __init__(
+        self,
+        detail: str = "The operator lacks the required permission",
+        *,
+        code: str = ErrorCode.FORBIDDEN,
+    ) -> None:
         super().__init__(
             status_code=403,
-            code=ErrorCode.FORBIDDEN,
+            code=code,
             detail=detail,
             title="Forbidden",
         )
@@ -86,8 +132,12 @@ class NotFoundError(AppError):
 
 
 class ConflictError(AppError):
-    def __init__(self, *, code: str, detail: str) -> None:
-        super().__init__(status_code=409, code=code, detail=detail, title="Conflict")
+    def __init__(
+        self, *, code: str, detail: str, errors: list[dict[str, Any]] | None = None
+    ) -> None:
+        super().__init__(
+            status_code=409, code=code, detail=detail, title="Conflict", errors=errors
+        )
 
 
 class ValidationAppError(AppError):
@@ -149,6 +199,7 @@ def problem_payload(
 
 
 def _json_problem(
+    request: Request,
     *,
     status_code: int,
     title: str,
@@ -156,6 +207,10 @@ def _json_problem(
     code: str,
     errors: list[dict[str, Any]] | None = None,
 ) -> JSONResponse:
+    # For the activity of the operators, which keeps the code and never the text.
+    request.state.error_code = code
+    if request.url.path.startswith("/internal/"):
+        return JSONResponse(status_code=status_code, content={"code": code, "message": detail})
     return JSONResponse(
         status_code=status_code,
         content=problem_payload(
@@ -171,8 +226,9 @@ def _json_problem(
 
 def register_exception_handlers(app: FastAPI) -> None:
     @app.exception_handler(AppError)
-    async def handle_app_error(_: Request, exc: AppError) -> JSONResponse:
+    async def handle_app_error(request: Request, exc: AppError) -> JSONResponse:
         return _json_problem(
+            request,
             status_code=exc.status_code,
             title=exc.title,
             detail=exc.detail,
@@ -181,7 +237,7 @@ def register_exception_handlers(app: FastAPI) -> None:
         )
 
     @app.exception_handler(RequestValidationError)
-    async def handle_validation_error(_: Request, exc: RequestValidationError) -> JSONResponse:
+    async def handle_validation_error(request: Request, exc: RequestValidationError) -> JSONResponse:
         errors: list[dict[str, Any]] = []
         for item in exc.errors():
             loc = [str(part) for part in item.get("loc", ()) if part not in ("body", "query", "path")]
@@ -193,6 +249,7 @@ def register_exception_handlers(app: FastAPI) -> None:
                 }
             )
         return _json_problem(
+            request,
             status_code=422,
             title="Validation Error",
             detail="The request did not pass validation",
@@ -201,14 +258,15 @@ def register_exception_handlers(app: FastAPI) -> None:
         )
 
     @app.exception_handler(StarletteHTTPException)
-    async def handle_http_exception(_: Request, exc: StarletteHTTPException) -> JSONResponse:
+    async def handle_http_exception(request: Request, exc: StarletteHTTPException) -> JSONResponse:
         detail = exc.detail if isinstance(exc.detail, str) else "Request failed"
         code = {
             401: ErrorCode.UNAUTHORIZED,
             403: ErrorCode.FORBIDDEN,
-            404: "NOT_FOUND",
+            404: ErrorCode.NOT_FOUND,
         }.get(exc.status_code, f"HTTP_{exc.status_code}")
         return _json_problem(
+            request,
             status_code=exc.status_code,
             title=_default_title(exc.status_code),
             detail=detail,
@@ -216,9 +274,10 @@ def register_exception_handlers(app: FastAPI) -> None:
         )
 
     @app.exception_handler(Exception)
-    async def handle_unexpected(_: Request, exc: Exception) -> JSONResponse:
+    async def handle_unexpected(request: Request, exc: Exception) -> JSONResponse:
         logger.exception("unhandled_api_error", error=str(exc))
         return _json_problem(
+            request,
             status_code=500,
             title="Internal Server Error",
             detail="An unexpected error occurred",

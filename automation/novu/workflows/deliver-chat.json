@@ -1,0 +1,48 @@
+{
+  "workflowId": "deliver-chat",
+  "name": "Deliver chat",
+  "description": "Managed by automation/novu/bootstrap.py. Content and channel are decided by the tenant.",
+  "tags": [
+    "platform"
+  ],
+  "active": true,
+  "validatePayload": true,
+  "payloadSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "body"
+    ],
+    "properties": {
+      "subject": {
+        "type": "string"
+      },
+      "body": {
+        "type": "string"
+      },
+      "action_url": {
+        "type": "string"
+      }
+    }
+  },
+  "preferences": {
+    "user": null,
+    "workflow": {
+      "all": {
+        "enabled": true,
+        "readOnly": true
+      },
+      "channels": {}
+    }
+  },
+  "steps": [
+    {
+      "name": "Deliver chat",
+      "type": "chat",
+      "controlValues": {
+        "body": "{{payload.body}}",
+        "editorType": "text"
+      }
+    }
+  ]
+}

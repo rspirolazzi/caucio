@@ -7,7 +7,7 @@ from typing import Annotated, Any, Literal
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from admin_api.api.deps import get_session, get_stack, require_platform_admin
+from admin_api.api.deps import get_operator, get_session, get_stack
 from admin_api.core.config import Settings, get_settings
 from admin_api.core.errors import (
     AppError,
@@ -47,7 +47,7 @@ logger = get_logger(__name__)
 router = APIRouter(prefix="/admin", tags=["Ingestion"])
 Stack = Annotated[Any, Depends(get_stack)]
 Session = Annotated[AsyncSession, Depends(get_session)]
-Operator = Annotated[OperatorPrincipal, Depends(require_platform_admin)]
+Operator = Annotated[OperatorPrincipal, Depends(get_operator)]
 
 
 def _view(config: ChannelSourceConfig) -> ChannelSourceConfigView:
@@ -151,6 +151,8 @@ async def configure_channel_source_endpoint(
             tenant=tenant,
             channel=channel,
             hmac_secret=payload.hmac_secret,
+            check_configured_at="expected_configured_at" in payload.model_fields_set,
+            expected_configured_at=payload.expected_configured_at,
             stack=stack,
             settings=settings,
         )

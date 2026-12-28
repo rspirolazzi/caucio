@@ -17,11 +17,7 @@ async def _provisioned(db_session, settings, stack):
     )
     config = await get_source_config(db_session, result.tenant.id, Channel.RAPPI)
     assert config is not None
-    project = next(
-        project
-        for project in stack.state.convoy_projects.values()
-        if project["id"] == config.convoy_project_id
-    )
+    project = stack.state.convoy
     project["events"] = [
         {
             "id": "evt-1",
@@ -37,6 +33,7 @@ async def _provisioned(db_session, settings, stack):
     project["event_deliveries"] = [
         {
             "id": "del-1",
+            "endpoint_id": config.endpoint_id,
             "event_id": "evt-1",
             "status": "success",
             "num_trials": 1,
@@ -45,6 +42,7 @@ async def _provisioned(db_session, settings, stack):
         },
         {
             "id": "del-2",
+            "endpoint_id": config.endpoint_id,
             "event_id": "evt-2",
             "status": "failed",
             "num_trials": 3,
@@ -123,3 +121,26 @@ async def test_webhook_deliveries_filter_by_status_and_event(
     )
     assert len(next_page.json()["items"]) == 1
     assert next_page.json()["items"][0]["delivery_id"] != limited.json()["items"][0]["delivery_id"]
+
+
+@pytest.mark.asyncio
+async def test_tenants_of_the_shared_project_never_see_each_other(
+    db_session, settings, fake_stack, client
+) -> None:
+    busy, config = await _provisioned(db_session, settings, fake_stack)
+    quiet = await intake_tenant(db_session, name="Otra Tienda", channels=["rappi"])
+    await run_attempt(
+        db_session, attempt_id=quiet.attempt.id, stack=fake_stack, settings=settings
+    )
+    other = await get_source_config(db_session, quiet.tenant.id, Channel.RAPPI)
+    assert other.convoy_project_id == config.convoy_project_id
+    assert other.source_id != config.source_id
+    headers = {"Authorization": "Bearer test-token"}
+    period = {"from": "2026-01-01T00:00:00Z", "to": "2026-01-02T00:00:00Z"}
+    for tenant, received in ((busy.tenant, 2), (quiet.tenant, 0)):
+        url = f"/admin/tenants/{tenant.id}"
+        metrics = await client.get(f"{url}/webhook-metrics", headers=headers, params=period)
+        assert metrics.json()["items"][0]["received"] == received
+        assert metrics.json()["items"][0]["failed"] == received // 2
+        deliveries = await client.get(f"{url}/webhook-deliveries", headers=headers)
+        assert len(deliveries.json()["items"]) == received

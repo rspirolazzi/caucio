@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -77,3 +78,29 @@ def run_workflow_node(
 
 def template_path(channel: str = "rappi") -> Path:
     return ROOT / "automation" / "n8n" / "templates" / f"{channel}.json"
+
+
+MEDUSA_SRC = ROOT / "apps" / "medusa-tenant" / "src"
+
+
+def run_medusa(script: str, environment: dict[str, str] | None = None) -> Any:
+    """Run a script that prints one JSON value with `emit(value)`. `load(path)` imports
+    a module of the tenant application and `database(url)` opens a pool."""
+    prelude = f"""
+import {{ createRequire }} from "node:module";
+const {{ Pool }} = createRequire({json.dumps(MEDUSA_SRC.as_uri() + "/")})("pg");
+const database = (connectionString) => new Pool({{ connectionString }});
+const load = (path) => import(new URL(path, {json.dumps(MEDUSA_SRC.as_uri() + "/")}).href);
+const emit = (value) =>
+  process.stdout.write("\\n@@" + JSON.stringify(value) + "\\n", () => process.exit(0));
+"""
+    result = subprocess.run(
+        [_node(), "--experimental-strip-types", "--input-type=module", "--import",
+         TS_LOADER.as_uri(), "-e", prelude + script],
+        capture_output=True, text=True, encoding="utf-8", timeout=60, check=False,
+        env={**os.environ, **(environment or {})},
+    )
+    assert result.returncode == 0, result.stderr
+    output = [line for line in result.stdout.splitlines() if line.startswith("@@")]
+    assert output, result.stdout + result.stderr
+    return json.loads(output[-1][2:])

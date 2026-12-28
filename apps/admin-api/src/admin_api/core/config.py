@@ -2,7 +2,9 @@ from __future__ import annotations
 
 from functools import lru_cache
 from typing import Literal
+from urllib.parse import urlsplit
 
+from cryptography.fernet import Fernet
 from pydantic import SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -29,13 +31,18 @@ class Settings(BaseSettings):
     celery_broker_url: str | None = None
     celery_result_backend: str | None = None
 
-    auth_mode: Literal["dev", "oidc"] = "dev"
+    # `dev` also accepts a fixed bearer token, only with APP_ENV=local.
+    auth_mode: Literal["session", "dev"] = "session"
     dev_bearer_token: SecretStr | None = None
-    oidc_jwks_url: str | None = None
-    oidc_issuer: str | None = None
-    oidc_audience: str | None = None
-    oidc_role_claim: str = "roles"
-    platform_admin_role: str = "platform_admin"
+
+    # Address of the admin panel as the operators see it, for example https://admin.example.com.
+    admin_panel_base_url: str = ""
+    admin_panel_host: str = ""
+    # Fernet keys separated by commas. The first one encrypts; all of them decrypt.
+    operator_mfa_encryption_key: SecretStr | None = None
+    # As seen from Traefik.
+    admin_panel_internal_url: str = "http://admin-panel:3000"
+    admin_api_internal_url: str = "http://admin-fastapi:8000"
 
     integrations_mode: Literal["fake", "sandbox", "production"] = "fake"
     secret_store: Literal["docker", "local", "memory"] = "memory"
@@ -45,6 +52,8 @@ class Settings(BaseSettings):
 
     keygate_base_url: str = ""
     keygate_api_token: SecretStr | None = None
+    keygate_product_id: str = ""
+    keygate_license_email: str = ""
     convoy_base_url: str = ""
     convoy_api_token: SecretStr | None = None
     convoy_personal_api_key: SecretStr | None = None
@@ -60,6 +69,26 @@ class Settings(BaseSettings):
     medusa_admin_api_token: SecretStr | None = None
     medusa_internal_token_header: str = "X-Internal-Token"
 
+    # URL of the gateway as seen from the tenant containers.
+    notifications_gateway_url: str = "http://admin-fastapi:8000/internal/notifications"
+    novu_base_url: str = ""
+    novu_public_api_url: str = ""
+    novu_public_ws_url: str = ""
+    novu_secret_key: SecretStr | None = None
+    novu_application_identifier: str = ""
+    novu_subscriber_tokens_enabled: bool = False
+    platform_smtp_host: str = ""
+    platform_smtp_port: int = 587
+    platform_smtp_secure: bool = False
+    platform_smtp_username: str = ""
+    platform_smtp_password: SecretStr | None = None
+    platform_smtp_from_email: str = ""
+    platform_smtp_from_name: str = ""
+    tracking_host: str = ""
+    # Only when it is not https://{tracking_host}, for example without TLS in development.
+    tracking_base_url: str = ""
+    tracking_page_internal_url: str = "http://tracking-page:8080"
+
     platform_domain: str = "localhost"
     webhooks_host: str = ""
     traefik_dynamic_dir: str = ""
@@ -70,26 +99,48 @@ class Settings(BaseSettings):
     redis_db_index_max: int = 15
     n8n_template_dir: str = "automation/n8n/templates"
     medusa_health_interval_seconds: float = 2.0
-    medusa_health_timeout_seconds: float = 120.0
+    # The first start creates the whole schema: over a minute with a single CPU.
+    medusa_health_timeout_seconds: float = 240.0
     provisioning_recovery_stale_seconds: int = 1800
 
     @model_validator(mode="after")
-    def validate_auth_configuration(self) -> Settings:
+    def validate_operator_access(self) -> Settings:
         if self.auth_mode == "dev" and self.dev_bearer_token is None:
             raise ValueError("DEV_BEARER_TOKEN is required when AUTH_MODE=dev")
-        if self.auth_mode == "oidc":
-            missing = [
-                name
-                for name, value in (
-                    ("OIDC_JWKS_URL", self.oidc_jwks_url),
-                    ("OIDC_ISSUER", self.oidc_issuer),
-                    ("OIDC_AUDIENCE", self.oidc_audience),
-                )
-                if not value
-            ]
-            if missing:
-                raise ValueError(f"Missing OIDC configuration: {', '.join(missing)}")
+        try:
+            for key in self.operator_mfa_keys:
+                Fernet(key)
+        except ValueError as exc:
+            raise ValueError("OPERATOR_MFA_ENCRYPTION_KEY has an invalid key") from exc
+        if self.is_local:
+            return self
+        if self.auth_mode == "dev":
+            raise ValueError("AUTH_MODE=dev is only allowed with APP_ENV=local")
+        if not self.admin_panel_uses_https:
+            raise ValueError("ADMIN_PANEL_BASE_URL must be https unless APP_ENV=local")
+        if not self.operator_mfa_keys:
+            raise ValueError("OPERATOR_MFA_ENCRYPTION_KEY is required unless APP_ENV=local")
         return self
+
+    @property
+    def is_local(self) -> bool:
+        return self.app_env.lower() == "local"
+
+    @property
+    def operator_mfa_keys(self) -> list[str]:
+        value = self.operator_mfa_encryption_key
+        keys = value.get_secret_value().split(",") if value else []
+        return [key.strip() for key in keys if key.strip()]
+
+    @property
+    def admin_panel_origin(self) -> str:
+        """As the browser sends it in `Origin`. Empty when there is no panel."""
+        url = urlsplit(self.admin_panel_base_url)
+        return f"{url.scheme}://{url.netloc}".lower() if url.netloc else ""
+
+    @property
+    def admin_panel_uses_https(self) -> bool:
+        return self.admin_panel_origin.startswith("https://")
 
     @property
     def broker_url(self) -> str:
@@ -103,6 +154,12 @@ class Settings(BaseSettings):
     def webhooks_public_base_url(self) -> str:
         host = self.webhooks_host or f"webhooks.{self.platform_domain}"
         return f"https://{host}"
+
+    @property
+    def tracking_public_base_url(self) -> str:
+        """Empty while there is no tracking page: the messages then carry no link."""
+        default = f"https://{self.tracking_host}" if self.tracking_host else ""
+        return (self.tracking_base_url or default).rstrip("/")
 
     @property
     def n8n_webhook_base(self) -> str:

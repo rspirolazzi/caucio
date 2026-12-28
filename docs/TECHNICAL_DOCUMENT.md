@@ -1,8 +1,8 @@
 # Documento Técnico — Plataforma Omnicanal
 
-**Versión:** 1.2
+**Versión:** 1.4
 **Estado:** Vigente
-**Depende de:** `docs/CONSTITUTION.md` v1.3
+**Depende de:** `.specify/memory/constitution.md` v1.5.0
 
 ---
 
@@ -13,7 +13,7 @@
 | Panel Admin (FastAPI + Next.js) | Control plane, orquestador de provisioning | Global |
 | Keygate | Licencias, planes, suspensión manual | Global |
 | Convoy | Gateway de webhooks, validación, dedupe, routing por owner_id | Global |
-| n8n | Orquestación de ingesta y normalización | Global (proyecto por tenant) |
+| n8n | Orquestación de ingesta y normalización | Global (workflows y credencial por tenant) |
 | Medusa backend | OMS, estados, pedidos | 1 contenedor por cliente |
 | Medusa Admin frontend | UI de gestión | 1 build compartido, ruteo por subdominio |
 | PostgreSQL | Persistencia | 1 servidor plataforma + 1 servidor tenants (1 DB por cliente) |
@@ -37,8 +37,9 @@
 
 Contenedores:
 [Global] proxy, admin-fastapi, admin-next, convoy (api+worker+scheduler+socket),
-n8n, keygate, novu, medusa-admin-frontend (1 solo)
-[Global] postgres-plataforma → DBs: convoy, n8n, keygate, novu
+n8n, keygate, novu (api+worker+ws+dashboard), tracking-page, medusa-admin-frontend (1 solo)
+[Global] postgres-plataforma → DBs: convoy, n8n, keygate
+[Global] mongodb y redis propios de novu
 [Global] postgres-tenants → DBs: medusa_a, medusa_b, medusa_c, medusa_d, medusa_e
 [Global] redis → DB index 1..N por tenant
 [Por cliente] medusa-backend-A, medusa-backend-B, ... (5 contenedores)
@@ -51,15 +52,17 @@ n8n, keygate, novu, medusa-admin-frontend (1 solo)
 | Redis | 30–100 MB |
 | Convoy (4 procesos Go) | 200–300 MB |
 | Keygate | 50–100 MB |
+| Novu (4 servicios, MongoDB y Redis) | 1.7–2.4 GB |
+| Página de seguimiento (nginx) | 10 MB |
 | n8n (modo normal) | 300–500 MB |
 | Panel Admin (FastAPI + Next.js) | 250–400 MB |
 | Medusa backend × 5 | 1.25–2 GB |
 | Medusa Admin frontend compartido | 50–150 MB |
 | Reverse proxy | 50 MB |
-| **Total** | **~2.5–4 GB** |
+| **Total** | **~4.2–6.4 GB** |
 
-Recomendación de host: **8 GB RAM / 4 vCPU** para 5 clientes con margen.
-Con 4 GB se opera al límite.
+Recomendación de host: **12 GB RAM / 4 vCPU** para 5 clientes con margen. Con 8 GB se opera al
+límite. Novu es la causa del aumento: usa MongoDB en vez de PostgreSQL y no comparte su Redis.
 
 ### 2.2 Decisiones finas de performance
 
@@ -88,14 +91,14 @@ Con 4 GB se opera al límite.
 Endpoint `POST /admin/tenants` ejecuta en orden:
 
 1. Crear registro del tenant en DB de plataforma.
-2. Keygate: crear customer + licencia según plan.
-3. Convoy: crear proyecto + sources + endpoints + subscriptions
-   (`owner_id = tenant_id`).
-4. n8n: crear proyecto del tenant + clonar workflow templates de sus canales.
+2. Keygate: emitir la licencia según el plan, con el `tenant_id` como referencia.
+3. Convoy: crear sources + endpoints + subscriptions del tenant en el proyecto
+   compartido (`owner_id = tenant_id`).
+4. n8n: crear la credencial del tenant + clonar workflow templates de sus canales.
 5. Medusa: crear contenedor + DB + migraciones + usuario admin (hasta 3) +
    seed de estados canónicos + estados custom del cliente.
 6. Guardar IDs cruzados (`tenant_id` ↔ `keygate_id`, `convoy_project_id`,
-   `n8n_project_id`, `medusa_instance_id`).
+   `n8n_credential_id`, `medusa_instance_id`).
 7. Marcar tenant como `active` solo tras healthcheck exitoso.
 
 **Rollback idempotente**: si un paso falla, destruir la instancia recién
@@ -107,11 +110,12 @@ creada, liberar namespace/contenedor y marcar `provisioning_failed`. Usar un
 ## 4. Baja por impago (FastAPI)
 
 - **Disparo**: botón manual en Panel Admin (sin Stripe en MVP).
-- **Secuencia**:
+- **Secuencia** (detalle en la sección 16):
   1. Keygate: suspender licencia.
-  2. Convoy: desactivar proyecto del tenant.
-  3. n8n: pausar workflows del tenant.
-  4. Bloquear login en Panel Usuario (Expo) y en Medusa Admin del tenant.
+  2. Traefik: retirar las rutas de webhooks y de seguimiento del tenant.
+  3. Convoy: pausar los endpoints del tenant.
+  4. n8n: desactivar los workflows del tenant.
+  5. Bloquear el acceso en el Medusa del tenant, también para las sesiones abiertas.
 - **No se eliminan contenedores ni DBs**; se marca `suspended`.
 - **Reactivación**: inverso de los pasos, sin re-provisionar.
 
@@ -138,22 +142,29 @@ creada, liberar namespace/contenedor y marcar `provisioning_failed`. Usar un
 
 ## 7. n8n multi-tenant
 
-- Un **proyecto n8n por cliente**; el operador es dueño absoluto.
+- Una **instancia n8n compartida** (edición Community, sin proyectos); el operador es dueño absoluto.
 - Los clientes **no acceden a n8n** ni pueden editar/crear workflows.
-- Workflows template por canal clonados al proyecto del tenant.
+- Workflows template por canal clonados por tenant y canal: `<slug>-<canal>-workflow`.
 - Webhook URL con tenant slug validado en el primer nodo.
-- Credenciales de canales aisladas por proyecto.
+- Una credencial de Medusa por tenant (`medusa-<slug>`), que solo usan sus workflows.
+- Una baja borra los objetos del tenant por nombre exacto; nunca los de otro.
 
 ---
 
 ## 8. Notificaciones con Novu
 
 - Novu multi-tenant con **Contexts**: cada comerciante (tenant) tiene sus
-  propias credenciales de proveedor (Twilio, Telegram, SMTP, proveedor WS) y
-  sus preferencias de notificación para el consumidor final.
+  propias credenciales de proveedor (Twilio, Telegram, SMTP, proveedor WS).
+- Las preferencias de notificación se guardan en la base de la instancia
+  Medusa del tenant, que resuelve los canales antes de enviar.
 - El consumidor final recibe WebSocket/SMS/email/Telegram según lo que el
   comerciante configure en su Panel Usuario.
 - El comerciante recibe notificaciones por Expo y/o email.
+- El Medusa del tenant guarda cada evento junto con el cambio de estado y despacha los avisos por el
+  gateway de `admin-api`. Solo el gateway conoce la clave de Novu.
+- Novu guarda sus datos y las credenciales cifradas en **MongoDB**; no usa el PostgreSQL de la
+  plataforma. El detalle está en `specs/004-order-notifications` y en
+  [`docs/runbooks/notifications.md`](runbooks/notifications.md).
 - **Telegram** es el canal de pruebas en desarrollo (gratuito).
 
 ---
@@ -229,6 +240,10 @@ referencias.
 - Confirmación de si Cabify expone pedidos/journeys como fuente logística.
 - Estrategia de multi-tenancy de Convoy si se superan los 16 DB index de Redis
   o si se requiere aislamiento adicional.
+- **Volumen del proyecto compartido de Convoy y n8n.** Todos los tenants comparten servicio, base y
+  colas, así que un tenant con mucho tráfico puede demorar a los demás. Falta medir ese límite. Si hace
+  falta separar, las opciones son contratar las licencias (un proyecto por tenant) o levantar otra
+  instancia.
 - Evaluación de Kubernetes + tenant-operator/Capsule/vCluster al superar
   ~20–50 clientes.
 
@@ -253,8 +268,8 @@ Usuario Expo no forman parte de esta implementación.
   y recursos son la garantía de idempotencia.
 - La API expone consulta de tenant, listado y detalle de intentos, reintento de provisioning y
   reintento de limpieza. La actualización y la baja definitiva de tenants quedan fuera de alcance.
-- La autenticación del operador usa JWT con permiso `platform_admin`; en desarrollo se usa
-  `AUTH_MODE=dev`.
+- El operador entra con la sesión del Panel Admin, con rol de administrador o de lectura; con
+  `APP_ENV=local` también se acepta el token fijo de `AUTH_MODE=dev`.
 
 ### 13.2 Fallos, limpieza y reintentos
 
@@ -271,8 +286,8 @@ Usuario Expo no forman parte de esta implementación.
 
 ### 13.3 Secretos, usuarios y runtime
 
-- Los secretos por tenant se generan en el worker y se guardan en el gestor configurado: Docker
-  secrets en producción, archivos locales en desarrollo y memoria en pruebas. La base de plataforma
+- Los secretos por tenant se generan en el worker y se guardan en el gestor configurado: uno
+  que puedan leer la API y los dos workers en producción, archivos locales en desarrollo y memoria en pruebas. La base de plataforma
   solo guarda referencias.
 - Medusa recibe la contraseña de base, JWT y cookie por inyección de secretos; el nombre de la base
   y del rol se derivan del slug. La imagen `apps/medusa-tenant` ejecuta migraciones antes de exponer
@@ -304,7 +319,9 @@ La URL pública es `https://webhooks.{PLATFORM_DOMAIN}/webhooks/{slug}/{channel}
 personalizar la URL generada de un source, por lo que la plataforma publica el alias en Traefik
 (file provider) y reescribe con `replacePath` al path del source de Convoy. Convoy valida la firma
 HMAC del canal en el ingreso, deduplica por `event_id` y entrega al endpoint n8n del tenant/canal.
-El source, endpoint, subscription y workflow se crean por canal; el proyecto Convoy es `incoming` y
+El source, endpoint, subscription y workflow se crean por tenant y canal dentro de un único proyecto Convoy `incoming`
+(`platform-ingestion`), compartido por todos los tenants: Convoy sin licencia admite 2 proyectos y n8n
+Community ninguno. Las lecturas filtran por el source o el endpoint del tenant, y
 la URL pública nunca se usa como URL del source.
 
 ### 14.2 Modelo de plataforma
@@ -312,8 +329,7 @@ la URL pública nunca se usa como URL del source.
 `channel_source_configs` guarda por `(tenant_id, channel)` los IDs de Convoy/n8n, la URL pública, la
 URL generada del source, el nombre de ruta, referencias de secretos HMAC/endpoint, perfil de
 verificación, idempotencia, política de reintentos y estado
-`pending_credentials|configured|disabled`. No guarda valores de secretos. La API key del proyecto
-Convoy, el HMAC del canal, el secreto del endpoint y el token interno de Medusa viven en el gestor
+`pending_credentials|configured|disabled`. No guarda valores de secretos. El HMAC del canal, el secreto del endpoint y el token interno de Medusa viven en el gestor
 de secretos; `medusa_internal_token` es único por tenant.
 
 ### 14.3 Pipeline n8n y Medusa
@@ -342,12 +358,13 @@ rutas y `ChannelSourceConfig` además de los recursos de Convoy/n8n.
 ### 14.5 Operación y seguridad
 
 El runbook está en [`docs/runbooks/webhook-ingestion.md`](runbooks/webhook-ingestion.md). El perfil
-`integrations` de Compose agrega Convoy, n8n, Traefik y sus bases; el worker conserva el único
+`integrations` de Compose agrega Convoy, n8n, Traefik y sus bases; `admin-worker` conserva el único
 socket de Docker. Las rutas dinámicas se escriben de forma atómica en `TRAEFIK_DYNAMIC_DIR` y se
 retiran al deshabilitar/suspender el canal o tenant. Los logs estructurados incluyen
 `tenant_id`, `channel`, `event_id`, `attempt` y `correlation_id`, y redactan tokens, HMAC, payloads
 completos con PII y secretos. Los errores de API usan `application/problem+json` con códigos en
 inglés.
+
 ## 15. Gestión de estados del pedido (SPEC-003)
 
 El catálogo de estados vive en el Medusa de cada tenant y está versionado. La versión 1 contiene los
@@ -368,3 +385,35 @@ El contrato administrativo está en
 y la API interna en
 [`specs/003-order-state-management/contracts/medusa-order-states.openapi.yaml`](../specs/003-order-state-management/contracts/medusa-order-states.openapi.yaml).
 El runbook operativo es [`docs/runbooks/order-states.md`](runbooks/order-states.md).
+
+## 16. Licencias y suspensión (SPEC-008)
+
+La licencia vive en Keygate y la plataforma guarda solo su referencia. El límite de canales de cada plan
+es el entitlement `max_sources`; se lee de Keygate en cada alta y al habilitar un canal.
+
+Suspender y reactivar son operaciones asíncronas: la API responde `202` y las ejecuta
+`admin-license-worker`, en una cola propia para no esperar detrás de un alta. Ese worker también agrega y quita
+canales y sincroniza las rutas.
+
+| Orden al suspender | Paso | Efecto |
+|---|---|---|
+| 1 | `keygate_license` | Suspende la licencia |
+| 2 | `ingress_routes` | Retira las rutas: los webhooks y el seguimiento responden `404` |
+| 3 | `convoy_endpoints` | Pausa los endpoints del tenant |
+| 4 | `n8n_workflows` | Desactiva sus workflows |
+| 5 | `medusa_access` | Bloquea paneles, sesiones abiertas y escrituras internas |
+
+- Al suspender, un paso que falla no frena los demás. Reactivar va en orden inverso, se detiene en el
+  primer fallo y termina con `health_check`: el tenant pasa a `active` solo si todo respondió.
+- Mientras tanto el tenant figura `suspending` o `reactivating`. Los avisos se cortan al aceptar la
+  suspensión y vuelven con `active`.
+- Una operación fallida queda `incomplete` y se reintenta desde lo que faltó. Una abandonada por la caída
+  del worker se retoma sola.
+- Un índice único impide dos operaciones abiertas del mismo tenant.
+- `license_audit_log` registra cada acción, también las rechazadas. PostgreSQL impide modificarlo.
+- `admin_api_license_operation_duration_seconds` mide cantidad y duración por acción y resultado. La
+  registra el worker, que todavía no expone métricas; su duración también está en el evento
+  `license_operation_finished`.
+
+Los contratos están en [`specs/005-license-suspension/contracts`](../specs/005-license-suspension/contracts)
+y la operación en [`docs/runbooks/license-suspension.md`](runbooks/license-suspension.md).

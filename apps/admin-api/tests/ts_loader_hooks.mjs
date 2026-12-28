@@ -14,15 +14,15 @@ export async function resolve(specifier, context, nextResolve) {
 
 export async function load(url, context, nextLoad) {
   const result = await nextLoad(url, context)
-  if (url.endsWith("/order-state-catalog.ts") && result.source) {
+  if (url.endsWith(".ts") && result.source) {
     const source = Buffer.isBuffer(result.source)
       ? result.source.toString("utf8")
       : String(result.source)
     return {
       ...result,
       source: source.replace(
-        'from "../i18n/es-AR.json"',
-        'from "../i18n/es-AR.json" with { type: "json" }'
+        /from "([./]+i18n\/es-AR\.json)"/,
+        'from "$1" with { type: "json" }'
       ),
     }
   }

@@ -12,7 +12,9 @@ COPY pyproject.toml ./
 COPY alembic.ini ./
 COPY src ./src
 RUN pip install --upgrade pip && pip install . \
-    && mkdir -p /app/secrets && chown -R app:app /app/secrets
+    && mkdir -p /app/secrets /app/traefik-dynamic \
+    && chown -R app:app /app/secrets /app/traefik-dynamic
+# New volumes on these two paths take their owner from here, so the app can write to them.
 
 USER app
 EXPOSE 8000

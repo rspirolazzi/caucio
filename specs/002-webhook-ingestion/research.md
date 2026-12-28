@@ -7,7 +7,7 @@
 ## Contexto
 
 SPEC-001 dejó creada la base multi-tenant: un proyecto y una base de datos Medusa por tenant, un
-proyecto de Convoy, un proyecto de n8n, workflows plantilla clonados por canal, una migración de
+source y endpoint de Convoy, workflows plantilla clonados por canal, una migración de
 estados canónicos y las referencias cruzadas. También dejó adaptadores y plantillas mínimas.
 
 Esta funcionalidad completa el camino de datos: webhook del canal, validación y deduplicación en
@@ -66,6 +66,10 @@ controlada. El host y el directorio dinámico son configuración de plataforma. 
 contrato está en [contracts/webhook-ingress.md](contracts/webhook-ingress.md).
 
 ### D2 — Topología de Convoy: proyecto, source, endpoint y suscripción
+
+> **Revisada el 2026-12-24** (Constitución 2.0.0): hay un solo proyecto para todos los tenants y no se guarda
+> su API key, porque Convoy sin licencia admite 2 proyectos. El límite de aislamiento pasa a ser el source
+> y el endpoint de cada tenant/canal. Lo que sigue es la decisión original.
 
 **Decisión**: cada tenant tiene un proyecto de Convoy de tipo `incoming` con su API key de
 proyecto. Dentro del proyecto se crea un source por canal seleccionado, un endpoint por tenant y
@@ -132,6 +136,9 @@ se activan solo si n8n devuelve un error; el workflow de n8n no debe responder 2
 persistió el pedido.
 
 ### D4 — n8n: proyecto, workflow y normalización
+
+> **Revisada el 2026-12-24** (Constitución 2.0.0): sin proyecto de n8n por tenant, porque la edición Community no los
+> ofrece. El resto de la decisión sigue vigente.
 
 **Decisión**: cada tenant mantiene un proyecto de n8n. Por cada canal seleccionado se clona una
 plantilla versionada en un workflow propio. La ruta del webhook del workflow es
@@ -211,8 +218,8 @@ reales de los seis canales se incorporan con SPEC-007. El secreto HMAC de cada t
 guarda en el gestor de secretos y se referencia en `channel_source_configs`. La configuración se
 aplica mediante una operación administrativa de backend; la UI del Panel Admin (SPEC-005) queda
 fuera. El source se crea en estado pendiente y no se publica la ruta pública hasta que la
-verificación esté configurada. También se generan/permanecen en el gestor de secretos la API key
-del proyecto Convoy, el secreto del endpoint de Convoy y el token interno de Medusa por tenant.
+verificación esté configurada. También se generan/permanecen en el gestor de secretos
+el secreto del endpoint de Convoy y el token interno de Medusa por tenant.
 
 **Razón**: la firma HMAC y la idempotencia son propiedades del canal, no del tenant; el secreto y
 la referencia son del tenant/canal. La Constitución exige que los secretos vivan en el gestor de
@@ -320,8 +327,8 @@ el quickstart. El plan detalla la estructura de tests en la Fase de tareas.
 
 1. Crear un endpoint de Convoy por tenant/canal en lugar de uno por tenant; su URL es el webhook
    de n8n del canal y su `owner_id` es el tenant.
-2. Crear el proyecto de Convoy como `incoming`, guardar su API key de proyecto y usar la API key
-   personal solo para operaciones de organización.
+2. Crear un proyecto de Convoy `incoming` compartido y usar siempre la API key personal de la
+   plataforma.
 3. Generar y guardar los secretos de verificación de source, endpoint de Convoy y token interno de
    Medusa por tenant/canal.
 4. Crear la credencial de n8n para el token interno de Medusa y parametrizar el workflow con la
@@ -398,8 +405,8 @@ secretos de canal y de endpoint se realiza en el gestor y se re-aplica al source
 | Riesgo | Mitigación |
 |---|---|
 | La API de Convoy genera la URL del source y no permite personalizarla. | Se usa el alias de Traefik con path rewrite; la URL pública estable se mantiene. |
-| La instancia de n8n desplegada no expone proyectos o credenciales por proyecto. | El adaptador verifica la capacidad y falla con un código claro; no degrada silenciosamente. El plan de pruebas usa una instancia compatible. |
-| Un endpoint por canal y una suscripción por canal aumentan la cantidad de objetos en Convoy. | Se mantiene el proyecto por tenant y los nombres derivados de slug/canal; el volumen es el de canales seleccionados. |
+| Los tenants comparten el proyecto de Convoy y la instancia de n8n. | Lecturas filtradas por source/endpoint y bajas por nombre exacto, con pruebas de ambos. |
+| Un endpoint por canal y una suscripción por canal aumentan la cantidad de objetos en Convoy. | Se mantienen los nombres derivados de slug/canal; el volumen es el de canales seleccionados. |
 | La llamada de n8n a Medusa puede fallar y Convoy no enterarse si n8n responde 2xx antes de tiempo. | El workflow usa respuesta explícita y devuelve 5xx en fallos de Medusa; Convoy reintenta. |
 | Los secretos de canal no están cargados en el MVP. | El source queda pendiente/deshabilitado sin ruta pública hasta configurar el secreto; la operación de backend permite cargarlo. |
 | La reconciliación de tenants existentes duplica endpoints o credenciales. | Claves lógicas idempotentes, búsqueda por nombre/ID y ejecución repetible. |

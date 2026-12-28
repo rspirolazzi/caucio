@@ -1,0 +1,66 @@
+openapi: 3.0.3
+info:
+  title: Medusa Tenant Access API
+  version: 1.0.0
+  description: |
+    Bloqueo de acceso de una instancia Medusa. Es interno: lo llama solo `admin-api`.
+
+    Con la instancia suspendida, un middleware global revisa cada solicitud:
+
+    | Solicitud | Respuesta |
+    |---|---|
+    | `GET /health` y `/internal/access` | Normal |
+    | `GET /internal/*` con token interno y sin `X-Actor-Id` (operador) | Normal |
+    | Otra en `/internal/*` sin `X-Actor-Id` (n8n, plataforma) | `503 TENANT_SUSPENDED` |
+    | `/internal/*` con `X-Actor-Id` (usuario del panel) | `403 TENANT_SUSPENDED` |
+    | `/auth/*`, `/admin/*` y `/store/*` | `403 TENANT_SUSPENDED`; en `/admin`, `401` si no hay sesión |
+    | `/public/*` | `404`, igual que una ruta retirada |
+
+    Si no se puede leer el estado, responde `503` y no deja pasar la solicitud. El mensaje de
+    `403` indica que la cuenta está suspendida y que hay que contactar al operador, sin el motivo;
+    el panel lo muestra traducido según el código.
+servers:
+  - url: http://medusa-backend-{slug}:9000
+    variables:
+      slug: { default: example }
+security:
+  - internalToken: []
+paths:
+  /internal/access:
+    get:
+      operationId: getAccess
+      summary: Consultar el bloqueo
+      responses:
+        '200': { $ref: '#/components/responses/Access' }
+        '401': { description: Token interno inválido. }
+    put:
+      operationId: setAccess
+      summary: Bloquear o liberar el acceso. Es idempotente.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [suspended]
+              properties:
+                suspended: { type: boolean }
+      responses:
+        '200': { $ref: '#/components/responses/Access' }
+        '401': { description: Token interno inválido. }
+        '422': { description: Cuerpo inválido. }
+components:
+  securitySchemes:
+    internalToken: { type: apiKey, in: header, name: X-Internal-Token }
+  responses:
+    Access:
+      description: Estado vigente.
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [suspended, updated_at]
+            properties:
+              suspended: { type: boolean }
+              updated_at: { type: string, format: date-time }

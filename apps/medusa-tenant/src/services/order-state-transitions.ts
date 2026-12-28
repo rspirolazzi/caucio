@@ -1,4 +1,7 @@
 import type { Pool, PoolClient } from "pg"
+import { wakeDispatcher } from "./notifications/dispatcher"
+import { insertOrderEvent } from "./notifications/events"
+import { closeTrackingLink } from "./notifications/tracking-links"
 import {
   OrderStateTransitionError,
   type Actor,
@@ -204,7 +207,7 @@ export async function insertCreationHistory(
              COALESCE($6::timestamptz, NOW()))
      ON CONFLICT (order_id, event_id, to_status) WHERE event_id IS NOT NULL
      DO NOTHING
-     RETURNING id`,
+     RETURNING id, occurred_at`,
     [
       order.id,
       options.channel,
@@ -214,7 +217,19 @@ export async function insertCreationHistory(
       options.occurredAt ?? null,
     ]
   )
-  if (result.rows[0]?.id) return result.rows[0].id as string
+  if (result.rows[0]?.id) {
+    const historyId = result.rows[0].id as string
+    await insertOrderEvent(client, {
+      historyId,
+      orderId: order.id,
+      fromStatus: null,
+      toStatus: "CREATED",
+      catalogVersion: order.state_catalog_version,
+      salesChannel: order.channel,
+      occurredAt: result.rows[0].occurred_at ?? null,
+    })
+    return historyId
+  }
   const existing = await client.query(
     `SELECT id FROM order_status_history
       WHERE order_id = $1 AND event_id = $2 AND to_status = 'CREATED'
@@ -298,7 +313,18 @@ export async function applyTransitionWithClient(
     `UPDATE "order" SET canonical_status = $1, updated_at = NOW() WHERE id = $2`,
     [toStatus, order.id]
   )
-  return responseFromHistory(inserted.rows[0] as HistoryRow, false)
+  await closeTrackingLink(client, order.id)
+  const history = inserted.rows[0] as HistoryRow
+  await insertOrderEvent(client, {
+    historyId: history.id,
+    orderId: order.id,
+    fromStatus,
+    toStatus,
+    catalogVersion: order.state_catalog_version,
+    salesChannel: order.channel,
+    occurredAt: history.occurred_at,
+  })
+  return responseFromHistory(history, false)
 }
 
 export async function transitionOrder(
@@ -336,6 +362,8 @@ export async function transitionOrder(
       reason: request.reason ?? null,
     })
     await client.query("COMMIT")
+    // Not awaited: the transition never waits for its notifications.
+    if (!response.idempotent) void wakeDispatcher(pool)
     console.log(
       JSON.stringify({
         event: "order_state_transition",

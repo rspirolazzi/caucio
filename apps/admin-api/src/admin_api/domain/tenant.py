@@ -4,7 +4,7 @@ import uuid
 from datetime import datetime
 from enum import Enum
 
-from sqlalchemy import CHAR, CheckConstraint, DateTime, ForeignKey, String, Uuid
+from sqlalchemy import CHAR, CheckConstraint, DateTime, ForeignKey, Integer, String, Uuid
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from admin_api.db.base import Base, enum_type, utcnow
@@ -16,6 +16,9 @@ class TenantStatus(str, Enum):
     ACTIVE = "active"
     PROVISIONING_FAILED = "provisioning_failed"
     SUSPENDED = "suspended"
+    # An operation is changing the tenant: it stays here until every step has succeeded.
+    SUSPENDING = "suspending"
+    REACTIVATING = "reactivating"
 
 
 class Tenant(Base):
@@ -26,6 +29,8 @@ class Tenant(Base):
     name: Mapped[str] = mapped_column(String(255), nullable=False)
     country_code: Mapped[str] = mapped_column(CHAR(2), nullable=False)
     plan_code: Mapped[str] = mapped_column(String(64), nullable=False)
+    # Last limit read from Keygate. Only used while Keygate does not answer.
+    max_sources: Mapped[int | None] = mapped_column(Integer, nullable=True)
     status: Mapped[TenantStatus] = mapped_column(
         enum_type(TenantStatus, "tenant_status"),
         nullable=False,
@@ -51,6 +56,7 @@ class Tenant(Base):
             "country_code IN ('AR','CL','PE','BO')",
             name="ck_tenants_country_code",
         ),
+        CheckConstraint("max_sources >= 0", name="ck_tenants_max_sources"),
     )
 
 

@@ -6,7 +6,7 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Depends, Header, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from admin_api.api.deps import get_session, get_stack, require_platform_admin
+from admin_api.api.deps import get_operator, get_session, get_stack
 from admin_api.core.errors import (
     AppError,
     ConflictError,
@@ -31,7 +31,7 @@ from admin_api.services.provisioning.queries import get_tenant_or_404
 router = APIRouter(prefix="/admin", tags=["OrderStates"])
 Stack = Annotated[Any, Depends(get_stack)]
 Session = Annotated[AsyncSession, Depends(get_session)]
-Operator = Annotated[OperatorPrincipal, Depends(require_platform_admin)]
+Operator = Annotated[OperatorPrincipal, Depends(get_operator)]
 
 
 def _raise_integration_error(exc: IntegrationError) -> None:
@@ -65,7 +65,7 @@ def _raise_integration_error(exc: IntegrationError) -> None:
     response_model=OrderStateCatalog,
     summary="Consultar el catálogo de estados del pedido de un tenant",
 )
-async def get_order_states_endpoint(
+async def get_order_state_catalog_endpoint(
     tenant_id: uuid.UUID,
     _operator: Operator,
     session: Session,
@@ -89,7 +89,7 @@ async def get_order_states_endpoint(
     response_model=CatalogVersionList,
     summary="Listar las versiones del catálogo de estados",
 )
-async def list_order_state_versions_endpoint(
+async def list_order_state_catalog_versions_endpoint(
     tenant_id: uuid.UUID,
     _operator: Operator,
     session: Session,
@@ -112,7 +112,7 @@ async def list_order_state_versions_endpoint(
     status_code=201,
     summary="Crear una nueva versión del catálogo de estados",
 )
-async def create_order_state_version_endpoint(
+async def create_order_state_catalog_version_endpoint(
     tenant_id: uuid.UUID,
     payload: CatalogVersionRequest,
     _operator: Operator,

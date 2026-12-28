@@ -40,8 +40,10 @@ docker compose --env-file apps/admin-api/.env \
   -f infra/compose/docker-compose.yml exec admin-fastapi alembic upgrade head
 ```
 
-La API queda en `http://localhost:8000`; el worker es el único servicio con acceso al socket de
-Docker. El worker monta `automation/n8n/templates` como registro de plantillas. El compose local usa
+La API queda en `http://localhost:8000`; `admin-worker` es el único servicio con acceso al socket de
+Docker, y por eso corre como `root`. `admin-license-worker` atiende la cola `licensing`, sin Docker, para
+que una suspensión, un cambio de canal o el corte de una ruta no esperen detrás de un alta. Los dos montan
+`automation/n8n/templates` como registro de plantillas. El compose local usa
 `--concurrency=1` para que el estado de los adaptadores fake sobreviva entre el provisioning y la
 limpieza; en producción puede ajustarse según la carga.
 
@@ -85,7 +87,8 @@ Content-Type: application/json
 ```
 
 El `PUT` guarda el HMAC en el gestor de secretos, actualiza el source de Convoy, marca el canal como
-`configured` y encola la publicación de la ruta; no devuelve el secreto. El worker es el único
+`configured` y encola la publicación de la ruta; no devuelve el secreto. Con `expected_configured_at`, la fecha
+que se estaba viendo, responde `409 STALE_DATA` si otra persona lo cambió antes. El worker es el único
 escritor de Traefik. `POST .../disable` solicita el retiro de la ruta y `POST .../enable` la
 republicación. Las lecturas administrativas están en:
 
@@ -93,12 +96,23 @@ republicación. Las lecturas administrativas están en:
 - `GET /admin/tenants/{tenant_id}/webhook-deliveries?channel=&status=&event_id=&limit=`
 - `GET /admin/tenants/{tenant_id}/ingestion-alerts?channel=&resolved=&limit=`
 
-Los conteos y entregas se leen de Convoy con la API key del proyecto del tenant (no hay un event
-store de plataforma). Las alertas se leen del Medusa del tenant con su token interno. La
+Los conteos y entregas se leen del proyecto compartido de Convoy, filtrados por el source y el endpoint
+del tenant (no hay un event store de plataforma). Las alertas se leen del Medusa del tenant con su token interno. La
 reconciliación de tenants activos existentes se ejecuta con la tarea Celery
 `admin_api.reconcile_ingestion_tenants` y reconstruye source configs, endpoints por canal,
 credenciales/workflows, secretos y rutas de forma idempotente. `admin_api.sync_ingress_routes`
 reconcilia las rutas de un tenant.
+
+Los canales de un comercio que ya opera se cambian con estas operaciones. Las reglas están en el
+[contrato](../../specs/006-admin-panel/contracts/channel-changes.md):
+
+| Operación, bajo `/admin/tenants/{tenant_id}` | Uso |
+|---|---|
+| `POST /channels`, `DELETE /channels/{channel}` | Aceptan el cambio y responden `202` |
+| `GET /channel-changes`, `POST /channel-changes/{id}/retry` | Avance, historial y reintento |
+| `GET /channels/{channel}/removal-impact` | Entregas pendientes que se perderían al quitarlo |
+
+`services/channels/` los acepta y los ejecuta, y `workers/channel_tasks.py` los atiende en la cola `licensing`.
 
 ### Stack local con Convoy, n8n y Traefik
 
@@ -112,7 +126,7 @@ docker compose --env-file apps/admin-api/.env \
 
 El perfil no reemplaza el modo `fake`; para usarlo se configuran `INTEGRATIONS_MODE=sandbox` (o
 `production`) y las URLs/credenciales reales en `.env`. El worker sigue siendo el único servicio con
-socket de Docker. La API y el worker comparten el volumen `traefik-dynamic`; el archivo
+socket de Docker. Los dos workers comparten el volumen `traefik-dynamic`; el archivo
 `webhook-{slug}-{channel}.yaml` se escribe de forma atómica y Traefik lo lee con file provider.
 `WEBHOOKS_HOST` debe resolver al puerto 80 de Traefik (en local, `webhooks.localhost`).
 
@@ -122,16 +136,23 @@ Antes del primer uso del perfil `integrations`:
    key y el `organisationID`; cargar `CONVOY_PERSONAL_API_KEY` y `CONVOY_ORGANISATION_ID`.
 2. Crear un API key de n8n en la UI y cargar `N8N_API_KEY`; configurar `N8N_WEBHOOK_BASE_URL` con
    una URL alcanzable por Convoy (`http://n8n:5678` en Compose).
-3. Verificar que n8n exponga proyectos; el provisioning falla con `N8N_PROJECTS_UNAVAILABLE` si la
-   edición instalada no los soporta.
+3. No hace falta licencia: todos los tenants comparten un proyecto de Convoy (`platform-ingestion`) y la
+   instancia de n8n. Convoy sin licencia admite 2 proyectos; si ya están ocupados por otros, el alta
+   falla con `CONVOY_PROJECT_LIMIT`.
 4. Ejecutar `alembic upgrade head` en la API.
 
 El runbook operativo está en [`docs/runbooks/webhook-ingestion.md`](../../docs/runbooks/webhook-ingestion.md).
 
 ## Autenticación y contrato
 
-La API exige `Authorization: Bearer <token>`. En modo dev se acepta `DEV_BEARER_TOKEN`; en modo
-`oidc` se valida JWT contra JWKS, issuer y audience. El endpoint exige el permiso `platform_admin`.
+Las rutas de `/admin` exigen la sesión de un operador (cookie del Panel Admin). El rol de lectura solo
+consulta. Con `APP_ENV=local` y `AUTH_MODE=dev` se acepta también `Authorization: Bearer` con
+`DEV_BEARER_TOKEN`. Ver el [runbook del panel](../../docs/runbooks/admin-panel.md).
+
+Las consultas del panel están en [`specs/006-admin-panel/contracts`](../../specs/006-admin-panel/contracts/):
+`GET /admin/tenants` (búsqueda, filtros y páginas), `GET /admin/plans`, `GET /admin/tenants/{tenant_id}/users` y
+`POST /admin/tenants/{tenant_id}/health-checks`, que no modifica el comercio y admite el rol de lectura.
+`PATCH /admin/tenants/{tenant_id}` cambia el nombre visible, primero en Medusa.
 
 El contrato de referencia está en
 [`specs/001-tenant-provisioning/contracts/admin-api.openapi.yaml`](../../specs/001-tenant-provisioning/contracts/admin-api.openapi.yaml).
@@ -155,6 +176,14 @@ testcontainers para PostgreSQL y Redis se activan si hay un daemon de Docker dis
 omiten. La suite cubre alta, idempotencia, autenticación, selección de canales, fallo, rollback,
 reintentos, limpieza y ausencia de secretos en la base y en los logs.
 
+Si pytest no puede acceder a Docker, las pruebas de PostgreSQL también corren contra un servidor ya
+levantado. Cada prueba crea y borra su propia base:
+
+```powershell
+docker compose -f infra/compose/docker-compose.test.yml up -d --wait
+$env:TEST_POSTGRES_URL = "postgresql://postgres:postgres_test@localhost:55433/postgres"
+```
+
 Las pruebas de ingesta de SPEC-002 agregan contratos de Convoy/n8n/Medusa con `respx`, ejecución de
 los nodos Code de las plantillas con Node.js y del servicio TypeScript de Medusa, pruebas de source
 config/rutas/métricas/entregas/alertas con fakes y reconciliación. La prueba de PostgreSQL de la
@@ -163,14 +192,14 @@ acceder al daemon de Docker. La prueba de humo real con Convoy/n8n/Traefik/Medus
 requiere los tokens de bootstrap; los pasos están en el quickstart de SPEC-002.
 
 Para el perfil local `integrations`, usar `SECRET_STORE=local` con el volumen compartido
-`admin-secrets` (API y worker) de modo que la API pueda leer la API key del proyecto Convoy y
-guardar el HMAC. En producción se requiere un gestor de secretos compartido o un servicio que
+`admin-secrets` (API y los dos workers) de modo que la API pueda guardar el HMAC y los
+workers leerlo. En producción se requiere un gestor de secretos compartido o un servicio que
 ejecute la actualización en el worker; el socket de Docker sigue estando solo en `admin-worker`.
 
 ## Seguridad
 
 - Los secretos por tenant se generan en el worker y se referencian en `secret_references`; la base de
-  plataforma no guarda valores. El HMAC del canal, la API key del proyecto Convoy, el secreto del
+  plataforma no guarda valores. El HMAC del canal, el secreto del
   endpoint y el token interno de Medusa viven en el gestor de secretos.
 - Los logs estructurados redactan claves sensibles.
 - El contenedor de la API no monta el socket de Docker.
@@ -202,3 +231,38 @@ El mapeo de estados nativos sigue en n8n. `ChannelSourceProfile.status_map` y `p
 inyectan en la plantilla como `__STATUS_MAP__`/`__MAPPING_VERSION__`; el pedido guarda
 `mapping_version`. Un `raw_status` desconocido conserva el último estado válido y no agrega una
 transición.
+
+## Notificaciones (SPEC-004)
+
+`/internal/notifications` es el gateway entre los tenants y Novu. Identifica al tenant por su
+`X-Notifications-Token`, del que solo guarda el hash, y construye los identificadores de Novu: un tenant
+no puede usar los de otro. Es el único servicio que recibe `NOVU_SECRET_KEY`, junto con el worker. No
+debe publicarse en internet.
+
+- `services/notifications/`: gateway, credenciales de comerciantes, ciclo de vida, habilitación de tenants
+  existentes y aviso de fallos de ingesta.
+- `GET /metrics` agrega `admin_api_notification_attempts_total`, por canal y resultado, y
+  `admin_api_notification_latency_seconds`.
+- Los registros ocultan claves sensibles y, dentro de cualquier texto, los emails y los tokens de enlace.
+
+La operación está en [`docs/runbooks/notifications.md`](../../docs/runbooks/notifications.md).
+
+## Licencias y suspensión (SPEC-008)
+
+| Endpoint, bajo `/admin/tenants/{tenant_id}` | Uso |
+|---|---|
+| `GET /license` | Estado, plan, canales, diferencias con Keygate y operación en curso |
+| `POST /suspend`, `POST /reactivate` | Aceptan la operación y responden `202` |
+| `GET /license-operations/{id}`, `POST .../retry` | Avance por paso y reintento |
+| `PUT /plan` | Cambio de plan, en la misma solicitud |
+| `GET /license-audit` | Historial |
+
+- `services/licensing/`: límites, operaciones, ejecución por pasos, cambio de plan y auditoría.
+- `workers/license_tasks.py`: cola `licensing`, atendida por `admin-license-worker`. `admin-worker` agenda
+  cada minuto la recuperación de operaciones abandonadas.
+- `python -m admin_api.scripts.operators create-admin --email <correo>` crea el primer operador del Panel Admin, y
+  `reset-access` recupera a uno que perdió su acceso.
+- `python -m admin_api.scripts.bootstrap_keygate_plans` crea en Keygate los planes que falten.
+
+La operación está en
+[`docs/runbooks/license-suspension.md`](../../docs/runbooks/license-suspension.md).

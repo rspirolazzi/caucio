@@ -20,9 +20,11 @@ CHANNELS = [
 async def test_five_tenants_six_channels_catalog_within_five_seconds(
     client, db_session, fake_stack, settings
 ) -> None:
+    fake_stack.state.plans["starter"] = len(CHANNELS)
     for index in range(5):
         result = await intake_tenant(
             db_session,
+            stack=fake_stack,
             name=f"Cliente Catálogo {index}",
             channels=CHANNELS,
             order_states=[

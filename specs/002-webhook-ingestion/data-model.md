@@ -17,15 +17,15 @@ duplica.
   Es configuración de control multi-tenant.
 - **Base de cada tenant (Medusa)**: pedidos, ítems, clientes, estados canónicos, alertas de mapeo y
   datos de negocio. Un tenant, una base y un rol.
-- **Convoy**: proyecto por tenant, sources por canal, endpoints por tenant/canal, suscripciones,
+- **Convoy**: un proyecto compartido, sources por tenant/canal, endpoints por tenant/canal, suscripciones,
   eventos, event deliveries y delivery attempts. La plataforma guarda identificadores y URLs, no el
   historial de entregas.
-- **n8n**: proyecto por tenant, un workflow por canal y las credenciales del proyecto. La plataforma
+- **n8n**: una instancia compartida, un workflow por tenant/canal y una credencial por tenant. La plataforma
   guarda el id del workflow y la versión de plantilla; no guarda el contenido operativo de las
   ejecuciones.
 - **Traefik**: configuración dinámica derivada de `channel_source_configs`; las rutas se pueden
   reconstruir desde la base de control.
-- **Gestor de secretos**: valores de HMAC de canal, API key de proyecto Convoy, secreto de endpoint
+- **Gestor de secretos**: valores de HMAC de canal, secreto de endpoint
   Convoy, token interno de Medusa y API keys de plataforma. La base guarda solo referencias.
 
 ## Relaciones
@@ -59,7 +59,7 @@ pública, el source de Convoy, el endpoint de destino y la referencia al secreto
 | `id` | UUID | PK. |
 | `tenant_id` | UUID | FK a `tenants.id`; NOT NULL. |
 | `channel` | enum | Uno de los canales seleccionados del tenant. |
-| `convoy_project_id` | varchar(255) | Proyecto de Convoy del tenant; NOT NULL. |
+| `convoy_project_id` | varchar(255) | Proyecto de Convoy, compartido; NOT NULL. |
 | `source_id` | varchar(255) | ID del source HTTP en Convoy; NOT NULL. |
 | `source_url` | varchar(1024) | URL generada por Convoy para el source; NOT NULL. |
 | `public_url` | varchar(1024) | URL pública estable con slug y canal; NOT NULL. |
@@ -85,8 +85,7 @@ Restricciones:
   configuración.
 - `status = 'configured'` requiere `hmac_secret_ref` no nulo y `configured_at` no nulo.
 - La URL pública se deriva del slug del tenant y del canal; no se almacena una URL arbitraria.
-- Un tenant suspendido conserva la fila, pero sus rutas se retiran y el estado de sus canales queda
-  `disabled` hasta la reactivación.
+- Un tenant suspendido conserva la fila y el estado de cada canal; solo se retiran sus rutas (SPEC-008).
 
 ### `tenant_channels`
 
@@ -113,14 +112,13 @@ Se conservan los modelos de SPEC-001 con estas extensiones:
   - `convoy_endpoint` con `resource_key = endpoint:<channel>`;
   - `convoy_source` con `resource_key = source:<channel>`;
   - `convoy_subscription` con `resource_key = subscription:<channel>`.
-- El `convoy_project` sigue siendo uno por tenant, con `resource_key = project`. Su metadata incluye
-  el ID del proyecto y la referencia al secreto de la API key del proyecto, nunca el valor.
+- Cada tenant tiene una fila `convoy_project` con `resource_key = project`, y todas apuntan al mismo
+  proyecto compartido.
 - Los `convoy_workflow` de n8n conservan la referencia y la versión de la plantilla; el workflow
   contiene la ruta `/webhooks/{tenant_slug}/{channel}` y los parámetros de Medusa.
 - La metadata de recursos puede incluir URL generada, nombre de workflow, versión de plantilla,
   nombre de contenedor o nombre de base; nunca secretos.
 - Los nuevos nombres de secreto previstos son:
-  - `convoy_project_api_key`;
   - `medusa_internal_token`;
   - `channel_hmac_secret:<channel>`;
   - `convoy_endpoint_secret:<channel>`.
@@ -212,8 +210,8 @@ por SPEC-003; esta funcionalidad no las redefine.
 
 ### Convoy
 
-- **Proyecto** (`incoming`): uno por tenant; guarda la API key del proyecto en el gestor de
-  secretos. Es el límite de aislamiento de ingesta.
+- **Proyecto** (`incoming`): uno para todos los tenants. El límite de aislamiento es el source y el
+  endpoint de cada tenant/canal.
 - **Source HTTP**: uno por tenant/canal. Tiene URL generada, verificador HMAC, ubicaciones de
   idempotencia y referencia a la configuración de canal.
 - **Endpoint**: uno por tenant/canal. URL HTTPS del webhook de n8n del canal, `owner_id` =
@@ -273,8 +271,8 @@ pending_credentials -> configured -> disabled -> configured
   HMAC configurada; la ruta pública no se publica.
 - `configured`: secreto de verificación guardado, source actualizado, ruta publicada y endpoint
   operativo.
-- `disabled`: tenant suspendido o canal deshabilitado; la ruta se retira. La reactivación vuelve a
-  `configured` sin recrear el tenant.
+- `disabled`: canal deshabilitado por un operador; la ruta se retira. Habilitarlo vuelve a `configured`
+  sin recrear el tenant. Suspender un tenant no cambia este estado.
 
 ### Evento y entrega (Convoy)
 
@@ -316,7 +314,7 @@ pertenecen a SPEC-005/SPEC-007.
 | Firma del canal válida | Convoy verifica HMAC en el source; un evento inválido no llega a n8n. |
 | Tenant/canal válidos y activos | La ruta pública solo existe para una configuración `configured`; el workflow valida también slug y canal. |
 | Canal no seleccionado | No hay configuración/ruta para ese canal; la URL responde 404. |
-| Tenant suspendido | Sus rutas se retiran y sus canales quedan `disabled`; la reactivación las restaura. |
+| Tenant suspendido | Sus rutas se retiran y sus canales conservan su estado; la reactivación republica solo las de los `configured`. |
 | `event_id` duplicado | El source de Convoy deduplica según las ubicaciones del perfil; no se genera una segunda entrega. |
 | Pedido duplicado | Restricción única `(channel, external_order_id)` en Medusa; el upsert no crea un segundo pedido. |
 | Evento nuevo de pedido existente | Upsert que actualiza estado/datos; no crea otro pedido. |
@@ -331,18 +329,17 @@ pertenecen a SPEC-005/SPEC-007.
 
 ## Convenciones de nombres
 
-- **Proyecto Convoy**: `tenant-{slug}`, tipo `incoming`.
+- **Proyecto Convoy**: `platform-ingestion`, tipo `incoming`, compartido.
 - **Source**: `{slug}-{channel}-source`.
 - **Endpoint**: `{slug}-{channel}-endpoint`.
 - **Suscripción**: `{slug}-{channel}-subscription`.
 - **Workflow n8n**: `{slug}-{channel}-workflow`.
 - **Ruta n8n**: `/webhooks/{tenant_slug}/{channel}`.
 - **URL pública**: `https://webhooks.{platform_domain}/webhooks/{tenant_slug}/{channel}`.
-- **Proyecto n8n**: `tenant-{slug}`.
 - **Credencial n8n de Medusa**: `medusa-{slug}`.
 - **Ruta dinámica Traefik**: `webhook-{slug}-{channel}`.
 - **Archivo dinámico**: `webhook-{slug}-{channel}.yaml`.
-- **Secretos**: `convoy_project_api_key`, `medusa_internal_token`,
+- **Secretos**: `medusa_internal_token`,
   `channel_hmac_secret:<channel>`, `convoy_endpoint_secret:<channel>`.
 
 ## Seguridad y retención

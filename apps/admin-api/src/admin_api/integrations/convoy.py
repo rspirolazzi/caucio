@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import itertools
 from typing import Any
 
 from admin_api.domain.channels import Channel
@@ -11,6 +12,25 @@ from admin_api.integrations.protocols import (
     ProvisioningContext,
 )
 from admin_api.services.ingestion.channel_profiles import ChannelSourceProfile
+
+# Every tenant shares this project. The free edition of Convoy allows only two.
+PROJECT_NAME = "platform-ingestion"
+PAGE_SIZE = 100
+# Limit for the events and deliveries of one channel.
+MAX_PAGES = 10
+
+
+def _record(item: dict[str, Any]) -> dict[str, Any]:
+    """Flatten the fields of an event or delivery that Convoy nests in other objects."""
+    metadata = item.get("metadata")
+    source = item.get("source_metadata")
+    found = {
+        "id": item.get("uid"),
+        "num_trials": metadata.get("num_trials") if isinstance(metadata, dict) else None,
+        "source_id": source.get("uid") if isinstance(source, dict) else None,
+        "last_error": item.get("description"),
+    }
+    return {**{key: value for key, value in found.items() if value not in (None, "")}, **item}
 
 
 class ConvoyAdapter(HttpAdapter):
@@ -67,59 +87,55 @@ class ConvoyAdapter(HttpAdapter):
                 return str(value)
         return None
 
-    @staticmethod
-    def _project_api_key(payload: Any) -> str | None:
-        if not isinstance(payload, dict):
-            return None
-        data = payload.get("data", payload)
-        if not isinstance(data, dict):
-            return None
-        api_key = data.get("api_key")
-        if isinstance(api_key, dict):
-            value = api_key.get("key") or api_key.get("value")
-        else:
-            value = api_key
-        return str(value) if value else None
+    async def _find(
+        self, path: str, name: str, params: dict[str, Any] | None = None
+    ) -> dict[str, Any] | None:
+        """Convoy ignores the name in the query of a list, so it is compared here."""
+        records = await self._list(path, params, max_pages=None)
+        return next((item for item in records if item.get("name") == name), None)
 
-    async def ensure_project(self, ctx: ProvisioningContext) -> ExternalRef:
-        name = f"tenant-{ctx.slug}"
-        params: dict[str, Any] = {"name": name}
-        params.update(self._organisation_params())
-        response = await self._request("GET", "/api/v1/projects", params=params)
-        if response.status_code == 200:
-            for item in self._items(response.json()):
-                project_id = self._entity_id(item)
-                if project_id:
-                    updated = await self._request(
-                        "PUT",
-                        f"/api/v1/projects/{project_id}",
-                        json={"name": name, "config": self._project_config()},
-                    )
-                    if updated.status_code not in {404, 405}:
-                        self._require_success(updated, ok=(200, 201, 204))
-                    return ExternalRef(project_id, {"owner_id": str(ctx.tenant_id)})
-        elif response.status_code != 404:
-            self._require_success(response)
+    async def _save(self, method: str, path: str, body: dict[str, Any]) -> dict[str, Any]:
+        response = await self._request(method, path, json=body)
+        return self._entity(self._require_success(response, ok=(200, 201, 202)))
+
+    async def _ensure(
+        self, path: str, body: dict[str, Any], error_code: str
+    ) -> tuple[str, dict[str, Any]]:
+        """Update the entity that has this name, or create it."""
+        found = await self._find(path, body["name"])
+        if found:
+            entity_id = str(self._entity_id(found))
+            await self._save("PUT", f"{path}/{entity_id}", body)
+            return entity_id, found
+        created = await self._save("POST", path, body)
+        created_id = self._entity_id(created)
+        if not created_id:
+            raise IntegrationError(error_code, "Convoy did not return an id")
+        return created_id, created
+
+    async def ensure_project(self) -> ExternalRef:
+        """The caller has to avoid two calls at the same time: names are not unique in Convoy."""
+        body = {"name": PROJECT_NAME, "config": self._project_config()}
+        found = await self._find("/api/v1/projects", PROJECT_NAME, self._organisation_params())
+        if found:
+            project_id = str(self._entity_id(found))
+            await self._save("PUT", f"/api/v1/projects/{project_id}", body)
+            return ExternalRef(project_id)
         created = await self._request(
             "POST",
             "/api/v1/projects",
             params=self._organisation_params() or None,
-            json={
-                "name": name,
-                "type": "incoming",
-                "config": self._project_config(),
-            },
+            json={**body, "type": "incoming"},
         )
-        data = self._require_success(created)
-        entity = self._entity(data)
-        project_id = self._entity_id(entity)
-        if not project_id:
+        if created.status_code == 400 and "project limit" in created.text:
+            raise IntegrationError(
+                "CONVOY_PROJECT_LIMIT", "The Convoy license does not allow more projects"
+            )
+        # The answer has a key for the whole project. It is not stored: nothing needs it.
+        created_id = self._entity_id(self._entity(self._require_success(created)))
+        if not created_id:
             raise IntegrationError("CONVOY_PROJECT_FAILED", "Convoy did not return a project id")
-        metadata: dict[str, Any] = {"owner_id": str(ctx.tenant_id)}
-        project_api_key = self._project_api_key(data)
-        if project_api_key:
-            metadata["project_api_key"] = project_api_key
-        return ExternalRef(project_id, metadata)
+        return ExternalRef(created_id)
 
     async def ensure_endpoint(
         self,
@@ -129,63 +145,20 @@ class ConvoyAdapter(HttpAdapter):
         ctx: ProvisioningContext,
         webhook_url: str,
         endpoint_secret: str,
-        project_token: str | None = None,
     ) -> ExternalRef:
-        name = f"{ctx.slug}-{channel.value}-endpoint"
-        base = f"/api/v1/projects/{project_ref.external_id}"
-        response = await self._request(
-            "GET", f"{base}/endpoints", params={"name": name}, token=project_token
-        )
-        if response.status_code == 200:
-            for item in self._items(response.json()):
-                endpoint_id = self._entity_id(item)
-                if endpoint_id:
-                    updated = await self._request(
-                        "PUT",
-                        f"{base}/endpoints/{endpoint_id}",
-                        token=project_token,
-                        json={
-                            "name": name,
-                            "url": webhook_url,
-                            "owner_id": str(ctx.tenant_id),
-                            "secret": endpoint_secret,
-                        },
-                    )
-                    if updated.status_code not in {404, 405}:
-                        self._require_success(updated, ok=(200, 201, 204))
-                    return ExternalRef(
-                        endpoint_id,
-                        {
-                            "channel": channel.value,
-                            "url": webhook_url,
-                            "owner_id": str(ctx.tenant_id),
-                        },
-                    )
-        elif response.status_code != 404:
-            self._require_success(response)
-        created = await self._request(
-            "POST",
-            f"{base}/endpoints",
-            token=project_token,
-            json={
-                "name": name,
+        endpoint_id, _ = await self._ensure(
+            f"/api/v1/projects/{project_ref.external_id}/endpoints",
+            {
+                "name": f"{ctx.slug}-{channel.value}-endpoint",
                 "url": webhook_url,
                 "owner_id": str(ctx.tenant_id),
                 "secret": endpoint_secret,
             },
+            "CONVOY_ENDPOINT_FAILED",
         )
-        data = self._require_success(created)
-        entity = self._entity(data)
-        endpoint_id = self._entity_id(entity)
-        if not endpoint_id:
-            raise IntegrationError("CONVOY_ENDPOINT_FAILED", "Convoy did not return an endpoint id")
         return ExternalRef(
             endpoint_id,
-            {
-                "channel": channel.value,
-                "url": entity.get("url") or webhook_url,
-                "owner_id": str(ctx.tenant_id),
-            },
+            {"channel": channel.value, "url": webhook_url, "owner_id": str(ctx.tenant_id)},
         )
 
     async def ensure_source(
@@ -196,61 +169,24 @@ class ConvoyAdapter(HttpAdapter):
         ctx: ProvisioningContext,
         profile: ChannelSourceProfile,
         hmac_secret: str | None = None,
-        project_token: str | None = None,
     ) -> ExternalRef:
-        name = f"{ctx.slug}-{channel.value}-source"
-        base = f"/api/v1/projects/{project_ref.external_id}"
-        response = await self._request(
-            "GET", f"{base}/sources", params={"name": name}, token=project_token
-        )
-        if response.status_code == 200:
-            for item in self._items(response.json()):
-                source_id = self._entity_id(item)
-                if source_id:
-                    update_payload: dict[str, Any] = {
-                        "name": name,
-                        "idempotency_keys": list(profile.idempotency_key_locations),
-                    }
-                    if hmac_secret:
-                        update_payload["verifier"] = profile.verifier_config(hmac_secret)
-                    updated = await self._request(
-                        "PUT",
-                        f"{base}/sources/{source_id}",
-                        token=project_token,
-                        json=update_payload,
-                    )
-                    if updated.status_code not in {404, 405}:
-                        self._require_success(updated, ok=(200, 201, 204))
-                    return ExternalRef(
-                        source_id,
-                        {
-                            "channel": channel.value,
-                            "url": item.get("url") or "",
-                            "profile_version": profile.profile_version,
-                        },
-                    )
-        elif response.status_code != 404:
-            self._require_success(response)
-        payload: dict[str, Any] = {
-            "name": name,
+        body: dict[str, Any] = {
+            "name": f"{ctx.slug}-{channel.value}-source",
             "type": "http",
             "idempotency_keys": list(profile.idempotency_key_locations),
         }
         if hmac_secret:
-            payload["verifier"] = profile.verifier_config(hmac_secret)
-        created = await self._request(
-            "POST", f"{base}/sources", json=payload, token=project_token
+            body["verifier"] = profile.verifier_config(hmac_secret)
+        source_id, source = await self._ensure(
+            f"/api/v1/projects/{project_ref.external_id}/sources",
+            body,
+            "CONVOY_SOURCE_FAILED",
         )
-        data = self._require_success(created)
-        entity = self._entity(data)
-        source_id = self._entity_id(entity)
-        if not source_id:
-            raise IntegrationError("CONVOY_SOURCE_FAILED", "Convoy did not return a source id")
         return ExternalRef(
             source_id,
             {
                 "channel": channel.value,
-                "url": entity.get("url") or "",
+                "url": source.get("url") or "",
                 "profile_version": profile.profile_version,
             },
         )
@@ -262,19 +198,21 @@ class ConvoyAdapter(HttpAdapter):
         *,
         profile: ChannelSourceProfile,
         hmac_secret: str,
-        project_token: str | None = None,
     ) -> None:
-        base = f"/api/v1/projects/{project_ref.external_id}"
-        response = await self._request(
+        path = f"/api/v1/projects/{project_ref.external_id}/sources/{source_id}"
+        response = await self._request("GET", path)
+        source = self._entity(self._require_success(response))
+        await self._save(
             "PUT",
-            f"{base}/sources/{source_id}",
-            token=project_token,
-            json={
+            path,
+            {
+                # Convoy requires both in every update.
+                "name": source.get("name"),
+                "type": source.get("type") or "http",
                 "verifier": profile.verifier_config(hmac_secret),
                 "idempotency_keys": list(profile.idempotency_key_locations),
             },
         )
-        self._require_success(response, ok=(200, 201, 204))
 
     async def ensure_subscription(
         self,
@@ -285,102 +223,103 @@ class ConvoyAdapter(HttpAdapter):
         *,
         ctx: ProvisioningContext,
         retry_policy: dict[str, Any] | None = None,
-        project_token: str | None = None,
     ) -> ExternalRef:
-        base = f"/api/v1/projects/{project_ref.external_id}"
-        response = await self._request(
-            "GET",
-            f"{base}/subscriptions",
-            params={
-                "source_id": source_ref.external_id,
-                "endpoint_id": endpoint_ref.external_id,
-            },
-            token=project_token,
-        )
-        if response.status_code == 200:
-            for item in self._items(response.json()):
-                subscription_id = self._entity_id(item)
-                if subscription_id:
-                    update_payload: dict[str, Any] = {
-                        "name": f"{ctx.slug}-{channel.value}-subscription",
-                        "source_id": source_ref.external_id,
-                        "endpoint_id": endpoint_ref.external_id,
-                    }
-                    if retry_policy:
-                        update_payload["config"] = {"strategy": retry_policy}
-                    updated = await self._request(
-                        "PUT",
-                        f"{base}/subscriptions/{subscription_id}",
-                        token=project_token,
-                        json=update_payload,
-                    )
-                    if updated.status_code not in {404, 405}:
-                        self._require_success(updated, ok=(200, 201, 204))
-                    return ExternalRef(subscription_id, {"channel": channel.value})
-        elif response.status_code != 404:
-            self._require_success(response)
-        payload: dict[str, Any] = {
+        path = f"/api/v1/projects/{project_ref.external_id}/subscriptions"
+        body: dict[str, Any] = {
             "name": f"{ctx.slug}-{channel.value}-subscription",
             "source_id": source_ref.external_id,
             "endpoint_id": endpoint_ref.external_id,
         }
+        subscription_id, _ = await self._ensure(path, body, "CONVOY_SUBSCRIPTION_FAILED")
         if retry_policy:
-            payload["config"] = {"strategy": retry_policy}
-        created = await self._request(
-            "POST", f"{base}/subscriptions", json=payload, token=project_token
-        )
-        data = self._require_success(created)
-        entity = self._entity(data)
-        subscription_id = self._entity_id(entity)
-        if not subscription_id:
-            raise IntegrationError(
-                "CONVOY_SUBSCRIPTION_FAILED", "Convoy did not return a subscription id"
-            )
+            # Convoy ignores the retries when it creates a subscription. It only updates them.
+            retries = {**retry_policy, "duration": f"{retry_policy['duration']}s"}
+            await self._save("PUT", f"{path}/{subscription_id}", {**body, "retry_config": retries})
         return ExternalRef(subscription_id, {"channel": channel.value})
 
-    async def delete_project(
-        self, project_ref: ExternalRef, *, project_token: str | None = None
+    async def _set_endpoint_status(
+        self, project_ref: ExternalRef, endpoint_id: str, *, method: str, action: str, done: set[str]
     ) -> None:
-        response = await self._request(
-            "DELETE",
-            f"/api/v1/projects/{project_ref.external_id}",
-            token=project_token,
-        )
+        """Read the state first: a repeated pause activates the endpoint again."""
+        path = f"/api/v1/projects/{project_ref.external_id}/endpoints/{endpoint_id}"
+        response = await self._request("GET", path)
         if response.status_code == 404:
+            raise IntegrationError("CONVOY_ENDPOINT_NOT_FOUND", "The Convoy endpoint is missing")
+        status = self._entity(self._require_success(response)).get("status")
+        if status in done:
             return
-        self._require_success(response, ok=(200, 201, 204))
-
-    async def list_events(
-        self,
-        project_id: str,
-        *,
-        project_token: str | None = None,
-        params: dict[str, Any] | None = None,
-    ) -> list[dict[str, Any]]:
-        response = await self._request(
-            "GET",
-            f"/api/v1/projects/{project_id}/events",
-            params=params,
-            token=project_token,
+        changed = self._entity(
+            self._require_success(await self._request(method, f"{path}/{action}"), ok=(200, 202))
         )
-        self._require_success(response)
-        return self._items(response.json())
+        if changed.get("status") not in done:
+            raise IntegrationError(
+                "CONVOY_ENDPOINT_NOT_CHANGED", "Convoy did not change the endpoint status"
+            )
+
+    async def pause_endpoint(self, project_ref: ExternalRef, endpoint_id: str) -> None:
+        await self._set_endpoint_status(
+            project_ref, endpoint_id, method="PUT", action="pause", done={"paused", "inactive"}
+        )
+
+    async def activate_endpoint(self, project_ref: ExternalRef, endpoint_id: str) -> None:
+        await self._set_endpoint_status(
+            project_ref, endpoint_id, method="POST", action="activate", done={"active"}
+        )
+
+    async def delete_tenant(self, project_ref: ExternalRef, slug: str) -> None:
+        """Delete what this tenant has in the shared project, also what was never recorded."""
+        await self._delete_channels(project_ref, slug, tuple(Channel))
+
+    async def delete_channel(self, project_ref: ExternalRef, slug: str, channel: Channel) -> None:
+        """Also what a creation left half done. Nothing to delete is not an error."""
+        await self._delete_channels(project_ref, slug, (channel,))
+
+    async def _delete_channels(
+        self, project_ref: ExternalRef, slug: str, channels: tuple[Channel, ...]
+    ) -> None:
+        for kind in ("subscription", "source", "endpoint"):
+            path = f"/api/v1/projects/{project_ref.external_id}/{kind}s"
+            names = {f"{slug}-{channel.value}-{kind}" for channel in channels}
+            for item in await self._list(path, None, max_pages=None):
+                if item.get("name") not in names:
+                    continue
+                response = await self._request("DELETE", f"{path}/{self._entity_id(item)}")
+                # Convoy answers 400 for an endpoint that does not exist.
+                if response.status_code == 404 or "not found" in response.text:
+                    continue
+                self._require_success(response, ok=(200, 201, 202, 204))
+
+    async def list_events(self, project_id: str, *, source_id: str) -> list[dict[str, Any]]:
+        return await self._list(f"/api/v1/projects/{project_id}/events", {"sourceId": source_id})
 
     async def list_event_deliveries(
-        self,
-        project_id: str,
-        *,
-        project_token: str | None = None,
-        params: dict[str, Any] | None = None,
+        self, project_id: str, *, endpoint_id: str, params: dict[str, Any] | None = None
     ) -> list[dict[str, Any]]:
-        response = await self._request(
-            "GET",
+        """Convoy does not filter deliveries by source. Each channel has its own endpoint."""
+        return await self._list(
             f"/api/v1/projects/{project_id}/eventdeliveries",
-            params=params,
-            token=project_token,
+            {**(params or {}), "endpointId": endpoint_id},
         )
-        self._require_success(response)
-        return self._items(response.json())
+
+    async def _list(
+        self, path: str, params: dict[str, Any] | None, *, max_pages: int | None = MAX_PAGES
+    ) -> list[dict[str, Any]]:
+        """The newest records first."""
+        query = {"perPage": PAGE_SIZE, "direction": "next", **(params or {})}
+        records: list[dict[str, Any]] = []
+        for number in itertools.count(1):
+            response = await self._request("GET", path, params=query)
+            self._require_success(response)
+            payload = response.json()
+            data = payload.get("data") if isinstance(payload, dict) else None
+            page = data if isinstance(data, dict) else {}
+            records += [_record(item) for item in self._items(page.get("content") or payload)]
+            pagination = page.get("pagination") or {}
+            cursor = pagination.get("next_page_cursor")
+            if not pagination.get("has_next_page") or not cursor or number == max_pages:
+                break
+            query["next_page_cursor"] = cursor
+        return records
 
     async def health(self) -> HealthResult:
         return await self._health("/health")

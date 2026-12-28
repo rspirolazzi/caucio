@@ -1,15 +1,3 @@
-<!--
-Sync Impact Report
-==================
-- Version change: 1.3.0 → 1.4.0 (MINOR: nueva regla de entorno de desarrollo)
-- Modified principles: ninguno
-- Modified sections: "Restricciones de arquitectura, idioma y seguridad" → "Restricciones de
-  arquitectura, idioma, seguridad y entorno de desarrollo"
-- Added sections: 2.4 Entorno de desarrollo y contenedores
-- Removed sections: ninguno
-- Follow-up TODOs: ninguno
--->
-
 # Constitución — Plataforma Omnicanal de Pedidos Ecommerce LATAM
 
 **Estado:** Vigente
@@ -21,6 +9,18 @@ Sync Impact Report
 Cada cliente (tenant) tiene su propia instancia de Medusa y su propia base de datos. Los estados
 personalizados son configuración de esa instancia, no una tabla compartida. Ninguna consulta,
 migración o workflow DEBE leer o escribir datos de otro tenant.
+
+Convoy y n8n comparten un único proyecto entre todos los tenants, así que allí el aislamiento lo da la
+plataforma y no el servicio. Por eso:
+
+- Cada tenant y canal DEBE tener su propio source, endpoint, subscription y workflow, con sus propios
+  secretos. Ningún secreto de canal, de endpoint ni token de Medusa se comparte entre tenants.
+- Toda lectura de eventos y entregas DEBE filtrarse por el source o el endpoint del tenant. Un registro
+  sin dueño identificable NO DEBE mostrarse a nadie.
+- Suspender, dar de baja o deshacer el alta de un tenant DEBE afectar solo a sus objetos. El proyecto
+  compartido NUNCA se elimina por la operación de un tenant.
+- Las claves que abren el proyecto compartido son solo del operador. NO DEBEN entregarse a un tenant ni
+  guardarse como secreto de un tenant.
 
 **Razón:** el aislamiento limita el impacto de incidentes y cambios, permite suspender o migrar una
 instancia sin afectar a otras y evita filtraciones de datos entre clientes.
@@ -55,8 +55,8 @@ es la única forma de garantizar una única orden ante concurrencia.
 ### V. Propiedad exclusiva de la orquestación
 
 Ningún cliente edita ni crea workflows en n8n: el operador es dueño absoluto de la orquestación.
-Los workflows se gestionan como templates versionados y se clonan en el proyecto n8n del tenant. El
-cliente no accede a n8n.
+Los workflows se gestionan como templates versionados y se clonan por tenant y canal en la
+instancia compartida de n8n. El cliente no accede a n8n.
 
 **Razón:** mantener la orquestación bajo control del operador asegura integraciones consistentes,
 evita roturas por cambios no revisados y protege las credenciales de los canales.
@@ -64,8 +64,8 @@ evita roturas por cambios no revisados y protege las credenciales de los canales
 ### VI. Baja por impago = suspensión reversible
 
 La baja por impago es una suspensión reversible, nunca un borrado de datos. Suspende la licencia en
-Keygate, desactiva el proyecto del tenant en Convoy, pausa sus workflows en n8n y bloquea el acceso
-al Panel Usuario y al Medusa Admin del tenant. No se eliminan contenedores, bases de datos ni datos.
+Keygate, desactiva las subscriptions del tenant en Convoy, pausa sus workflows en n8n y bloquea el
+acceso al Panel Usuario y al Medusa Admin del tenant. No se eliminan contenedores, bases de datos ni datos.
 La reactivación revierte la suspensión sin reprovisionar.
 
 **Razón:** el cliente puede regularizar su situación y retomar la operación; los datos deben
@@ -105,7 +105,7 @@ la inyección y rotación controladas son requisitos de seguridad operativa.
 | Código fuente | Inglés | variables, funciones, clases, módulos, tipos, tests |
 | Esquema de base de datos | Inglés | tablas, columnas, constraints, índices, migraciones |
 | API (rutas, payloads, errores) | Inglés | `/api/v1/orders`, `order_status`, `INVALID_SIGNATURE` |
-| Configuración e infraestructura | Inglés | contenedores, variables de entorno, workflows n8n, slugs de tenant, proyectos Convoy |
+| Configuración e infraestructura | Inglés | contenedores, variables de entorno, workflows n8n, slugs de tenant, objetos de Convoy |
 | Logs y trazas | Inglés | mensajes estructurados, códigos de error |
 | Commits y ramas | Inglés | `feat/tenant-provisioning`, `fix/webhook-dedupe` |
 | Documentación funcional y de arquitectura | Español | Constitución, Documento Técnico, ADRs, runbooks, manuales |
@@ -124,8 +124,8 @@ traducción está en español.
 - **n8n**: nombres de workflows, nodos y variables en inglés (`ingest-pedidosya-order`,
   `normalize-order-payload`). Las descripciones visibles en el Panel Admin pueden estar en español,
   pero el identificador es en inglés.
-- **Convoy**: nombres de proyectos, sources y subscriptions en inglés (`tenant-a`,
-  `pedidosya-source`, `medusa-endpoint`).
+- **Convoy**: nombres de proyecto, sources, endpoints y subscriptions en inglés, con el slug del tenant
+  y el canal (`platform-ingestion`, `<slug>-pedidosya-source`, `<slug>-pedidosya-endpoint`).
 - **Keygate**: nombres de planes y entitlements en inglés (`plan-starter`, `plan-pro`); las
   descripciones visibles pueden estar en español.
 - **Expo (Panel Usuario)**: código y nombres de componentes en inglés; strings visibles vía i18n en
@@ -275,8 +275,9 @@ históricos pueden resolverse por consulta bajo demanda.
 #### Infraestructura
 
 - **Novu** como infraestructura de notificaciones multi-tenant.
-- Cada comerciante (tenant) tiene sus credenciales de proveedor y sus preferencias configuradas en
-  Novu.
+- Cada comerciante (tenant) tiene sus credenciales de proveedor configuradas en Novu.
+- Las preferencias de notificación, del consumidor final y de los usuarios del comerciante, se guardan
+  en la base de datos de la instancia Medusa del tenant, no en Novu.
 
 ### 3.7 Modelo comercial y ciclo de vida
 
@@ -340,4 +341,9 @@ excepción temporal documentada con aprobación del operador y un plan de remedi
 añadida (nuevos servicios, componentes o dependencias) DEBE justificarse frente a los principios de
 aislamiento y simplicidad. Las excepciones permanentes requieren enmienda.
 
-**Versión**: 1.4.0 | **Ratificada**: 2026-12-22 | **Última enmienda**: 2026-12-22
+### Entrega
+
+Al finalizar cada spec DEBE hacerse un commit con sus cambios y abrirse un PR hacia `main`. Integrar el
+PR es decisión del operador de la plataforma.
+
+**Versión**: 2.1.0 | **Ratificada**: 2026-12-22 | **Última enmienda**: 2026-12-28

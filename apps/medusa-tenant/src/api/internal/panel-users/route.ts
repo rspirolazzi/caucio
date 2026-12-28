@@ -2,6 +2,8 @@ import { randomBytes, scryptSync } from "node:crypto"
 import type { MedusaRequest, MedusaResponse } from "@medusajs/framework/http"
 import { Pool } from "pg"
 import { buildDatabaseUrl } from "../../../lib/db"
+import { authorizeInternal } from "../../../lib/internal-auth"
+import { listPanelUsers } from "../../../lib/panel-users"
 
 const pool = new Pool({ connectionString: buildDatabaseUrl() })
 
@@ -11,18 +13,13 @@ function hashPassword(password: string): string {
   return `${salt}:${hash}`
 }
 
-function authorized(req: MedusaRequest, res: MedusaResponse): boolean {
-  const expected = process.env.MEDUSA_INTERNAL_TOKEN
-  const provided = req.headers["x-internal-token"]
-  if (!expected || provided !== expected) {
-    res.status(401).json({ code: "UNAUTHORIZED", message: "Invalid internal token" })
-    return false
-  }
-  return true
+export async function GET(req: MedusaRequest, res: MedusaResponse): Promise<void> {
+  if (!authorizeInternal(req, res)) return
+  res.json({ users: await listPanelUsers(pool) })
 }
 
 export async function POST(req: MedusaRequest, res: MedusaResponse): Promise<void> {
-  if (!authorized(req, res)) return
+  if (!authorizeInternal(req, res)) return
   const body = req.body as {
     email?: string
     role?: string

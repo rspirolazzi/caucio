@@ -43,13 +43,10 @@ async def test_provisioning_happy_path_creates_active_tenant(
     assert detail.component_references.keygate_customer_id
     assert detail.component_references.keygate_license_id
     assert detail.component_references.convoy_project_id
-    assert detail.component_references.n8n_project_id
+    assert detail.component_references.n8n_credential_id
     assert detail.component_references.medusa_instance_id
     assert detail.component_references.medusa_database_name
     assert detail.component_references.redis_db_index == 1
-    assert detail.panel_users[0].email == "admin@cliente-demo.example"
-    assert detail.panel_users[0].role == "admin"
-    assert detail.panel_users[0].status == "active"
     assert {check.component for check in detail.health} == {
         "keygate",
         "convoy",
@@ -69,7 +66,7 @@ async def test_provisioning_happy_path_creates_active_tenant(
     assert ResourceType.CONVOY_ENDPOINT in resource_types
     assert ResourceType.CONVOY_SOURCE in resource_types
     assert ResourceType.CONVOY_SUBSCRIPTION in resource_types
-    assert ResourceType.N8N_PROJECT in resource_types
+    assert ResourceType.N8N_CREDENTIAL in resource_types
     assert ResourceType.N8N_WORKFLOW in resource_types
     assert ResourceType.TENANT_DB in resource_types
     assert ResourceType.TENANT_DB_ROLE in resource_types
@@ -91,13 +88,14 @@ async def test_provisioning_happy_path_creates_active_tenant(
     assert "medusa_jwt_secret" in names
     assert "medusa_cookie_secret" in names
     assert "keygate_license_key" in names
-    assert any(name.startswith("initial_user_password:") for name in names)
+    # Nobody would read them: the operator makes a new one when it has to be given.
+    assert not [name for name in names if "user" in name]
+    assert not [name for name in fake_stack.state.secrets if "user" in name]
     serialized = " ".join(
         [secret.store_reference for secret in secret_refs]
         + [str(resource.resource_metadata) for resource in resources]
     )
     assert "fake-license-" not in serialized
-    assert "Tmp-" not in serialized
 
 
 @pytest.mark.asyncio

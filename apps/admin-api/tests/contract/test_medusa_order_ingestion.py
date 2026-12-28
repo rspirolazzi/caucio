@@ -23,7 +23,7 @@ const state = {{ existing: false, canonical: "CREATED", version: 1, mappingVersi
 const history = [];
 const created = [];
 const updated = [];
-const createdOrders = [];
+const addedItems = [];
 const pool = {{
   query: async (sql, params) => {{
     if (sql.includes('FROM "order"') && sql.includes('WHERE channel = $1')) {{
@@ -86,6 +86,7 @@ const pool = {{
 const orderService = {{
   createOrders: async (data) => {{ created.push(data); return {{ id: "order-new" }}; }},
   updateOrders: async (id, data) => {{ updated.push({{ id, data }}); return {{ id }}; }},
+  createOrderLineItems: async (id, items) => {{ addedItems.push(...items); }},
 }};
 const payload = {{
   event_id: "evt-1", channel: "rappi", external_order_id: "R-1",
@@ -108,7 +109,7 @@ try {{
 }}
 const alertPool = {{ query: async () => ({{ rows: [{{ id: "a-1", order_id: "o-1", channel: "rappi", external_order_id: "R-1", event_id: "evt-1", raw_status: "unknown", canonical_status: "CREATED", detected_at: "2026-01-01T00:00:00Z", resolved_at: null }}] }}) }};
 const alerts = await listMappingAlerts(alertPool, {{ channel: "rappi", resolved: false, limit: 10 }});
-console.log(JSON.stringify({{ createdResult, updateResult, invalidCode, history, created, updated, alerts }}));
+console.log(JSON.stringify({{ createdResult, updateResult, invalidCode, history, created, updated, addedItems, alerts }}));
 """
     result = run_node_json(script, extra_args=["--experimental-strip-types"])
     assert result["createdResult"]["created"] is True
@@ -123,6 +124,9 @@ console.log(JSON.stringify({{ createdResult, updateResult, invalidCode, history,
     assert result["created"][0]["currency_code"] == "ars"
     assert result["created"][0]["items"][0]["title"] == "Pizza"
     assert result["updated"][0]["id"] == "order-existing"
+    # The Order module does not accept items in updateOrders.
+    assert "items" not in result["updated"][0]["data"]
+    assert [item["title"] for item in result["addedItems"]] == ["Pizza"]
     assert [entry["to_status"] for entry in result["history"]] == ["CREATED", "IN_PREPARATION"]
     assert result["alerts"][0]["canonical_status"] == "CREATED"
 

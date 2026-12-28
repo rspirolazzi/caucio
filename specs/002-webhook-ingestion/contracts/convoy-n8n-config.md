@@ -5,17 +5,45 @@
 **Plan**: [plan.md](../plan.md)
 
 Esta configuración se crea o reconcilia por tenant y canal. Los nombres usan el slug del tenant y
-el canal; todas las operaciones son idempotentes. La API de Convoy se invoca con la API key del
-proyecto del tenant, salvo las operaciones de proyecto, que usan la API key personal de la
-organización.
+el canal; todas las operaciones son idempotentes. La API de Convoy se invoca con la API key
+personal de la organización, que es solo del operador.
+
+## Comportamiento de la API de Convoy
+
+Comprobado con la imagen `getconvoy/convoy:latest` el 2026-12-24:
+
+- Las listas ignoran el filtro `name`: hay que paginar y comparar el nombre.
+- Las actualizaciones responden `202`. La de un source exige `name` y `type`.
+- El hash del verificador debe ir en mayúsculas (`SHA256`).
+- Los reintentos de una suscripción (`retry_config`, con `duration` como `"30s"`) se ignoran al crearla;
+  solo se guardan al actualizarla.
+- Los reintentos de una suscripción se guardan, pero la edición sin licencia no los aplica: usa siempre los del
+  proyecto. `retry_count` incluye el primer intento.
+- `server` solo recibe los webhooks. Los entrega y reintenta un segundo proceso, `agent` (`convoy-agent` en
+  Compose). Sin él, el canal recibe `200` y el pedido nunca llega.
+- Sin licencia se admiten 2 proyectos. El siguiente responde `400`.
+- Los eventos se filtran con `sourceId` (`source_id` se ignora). Las entregas se filtran con `endpointId`;
+  con `sourceId` responden `400`.
+- Borrar algo que ya no existe responde `404`, salvo un endpoint, que responde `400`.
+
+## Comportamiento de la API de n8n
+
+Comprobado con n8n Community 3.7.5 el 2026-12-24:
+
+- No hay proyectos: `GET /projects` responde `403`.
+- `POST /workflows` solo acepta `name`, `nodes`, `connections` y `settings`. Con `active` responde `400`.
+- Se actualiza con `PUT`; `PATCH` responde `405`.
+- El filtro `name` devuelve coincidencias parciales: hay que comparar el nombre exacto.
+- Un workflow publicado no se puede borrar. Hay que desactivarlo y reintentar mientras responda `409`.
 
 ## Proyecto Convoy
 
-- Uno por tenant, tipo `incoming`.
-- Nombre: `tenant-{tenant_slug}`.
+- Uno para todos los tenants, tipo `incoming`.
+- Nombre: `platform-ingestion`. El primer alta lo crea.
+- Nunca se elimina por la baja o el rollback de un tenant.
 - Se crea con la API key personal y el `orgID` de la organización.
-- La respuesta incluye la API key del proyecto; se guarda en el gestor de secretos como
-  `convoy_project_api_key` y se referencia desde el recurso.
+- La respuesta incluye una API key del proyecto. Se descarta: abre los datos de todos los tenants y nada la
+  necesita.
 - Configuración base:
   - `strategy.type = exponential`;
   - `strategy.duration = 30` (segundos);
@@ -26,7 +54,8 @@ organización.
   - `add_event_id_trace_headers = true`.
 
 La política de reintentos del proyecto es el valor por defecto. Cada suscripción de canal puede
-sobrescribirla con el valor de `ChannelSourceProfile.retry_policy`.
+sobrescribirla con el valor de `ChannelSourceProfile.retry_policy`, pero hoy no tiene efecto (ver arriba).
+Los dos valores son iguales, así que el comportamiento es el esperado.
 
 ## Source HTTP
 
@@ -37,7 +66,8 @@ sobrescribirla con el valor de `ChannelSourceProfile.retry_policy`.
   tenant/canal. El secreto se obtiene del gestor de secretos y no se guarda en la base de
   plataforma.
 - `idempotency_keys`: las ubicaciones definidas por el perfil (por ejemplo
-  `request.body.event_id`). El source usa la clave para deduplicar en el proyecto.
+  `request.body.event_id`). La deduplicación es por source: dos tenants pueden usar el mismo
+  `event_id`.
 - La respuesta entrega `uid` y `url`. La URL generada se guarda en
   `channel_source_configs.source_url` y se usa como destino del alias público; no se publica al
   canal.
@@ -80,7 +110,7 @@ reconstruyen desde `channel_source_configs` y se eliminan en rollback o suspensi
 
 ## Workflow de n8n
 
-- Un proyecto por tenant; un workflow por canal.
+- Una instancia para todos los tenants; un workflow por tenant y canal.
 - Nombre: `{tenant_slug}-{channel}-workflow`.
 - Ruta del webhook: `/webhooks/{tenant_slug}/{channel}`.
 - El workflow se crea a partir de una plantilla versionada y recibe los parámetros de ruta, slug,
@@ -123,8 +153,8 @@ funcionalidad prueba el mecanismo con un perfil de prueba.
 - Crear source/endpoint/suscripción es idempotente: se busca por nombre/ID y se actualiza si es
   necesario.
 - Un tenant o canal existente que no tenga la configuración nueva se reconcilia con las mismas
-  operaciones. La reconciliación no duplica proyectos ni workflows.
-- Si la instancia de n8n no soporta proyectos o credenciales por proyecto, el paso falla con un
-  código explícito y no degrada a un modelo compartido.
+  operaciones. La reconciliación no duplica objetos.
+- La baja y el rollback eliminan los objetos del tenant por nombre exacto, también los que no quedaron
+  registrados. No tocan los de otros tenants.
 - Un fallo de configuración deja el canal en `pending_credentials` o `disabled`; no se publica una
   ruta que acepte tráfico sin verificación.

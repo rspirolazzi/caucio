@@ -7,12 +7,17 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from admin_api.domain.channels import Channel
 from admin_api.domain.provisioning import (
     ResourceStatus,
     SecretReference,
     TenantResource,
 )
 from admin_api.integrations.protocols import IntegrationError, SecretRef, SecretStore
+
+
+def endpoint_secret_name(channel: Channel) -> str:
+    return f"convoy_endpoint_secret:{channel.value}"
 
 
 async def get_resource(

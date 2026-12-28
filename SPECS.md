@@ -3,8 +3,8 @@
 **Versión:** 1.0
 **Estado:** Borrador para `/spec-clarify`
 **Referencias:**
-- `docs/CONSTITUTION.md` (v1.3)
-- `docs/TECHNICAL_DOCUMENT.md` (v1.2)
+- `.specify/memory/constitution.md` (v1.5.0)
+- `docs/TECHNICAL_DOCUMENT.md` (v1.3)
 
 **Cómo usar este documento:**
 Cada sección `SPEC-XXX` es una capacidad independiente. El flujo SDD es:
@@ -34,8 +34,8 @@ intervención manual sobre cada componente.
 **US-001.1 — Alta completa de tenant**
 Como operador de plataforma, quiero crear un tenant indicando su nombre, país,
 plan y canales activos, y que el sistema provisione automáticamente:
-- Un proyecto en Convoy con sus sources y subscriptions.
-- Un proyecto en n8n con los workflows template de sus canales.
+- Sus sources, endpoints y subscriptions en el proyecto compartido de Convoy.
+- Sus workflows template por canal y su credencial en la instancia compartida de n8n.
 - Una instancia de Medusa con su base de datos, migraciones y estados canónicos.
 - Un customer y una licencia en Keygate.
 - Hasta 3 usuarios del Panel Usuario (roles admin/write/read).
@@ -48,7 +48,7 @@ plan y canales activos, y que el sistema provisione automáticamente:
 - AC-001.3: Si cualquier paso falla, se ejecuta rollback idempotente y el
   tenant queda en `provisioning_failed` con el paso fallido registrado.
 - AC-001.4: Los IDs cruzados (`keygate_customer_id`, `convoy_project_id`,
-  `n8n_project_id`, `medusa_instance_id`) quedan persistidos en la DB de
+  `n8n_credential_id`, `medusa_instance_id`) quedan persistidos en la DB de
   plataforma.
 - AC-001.5: Los secretos generados (DB password, JWT secret de Medusa) se
   almacenan en el gestor de secretos y nunca se escriben en logs ni en la DB
@@ -74,8 +74,8 @@ sistema no deje recursos huérfanos.
 **Criterios de aceptación:**
 - AC-001.9: Un `provisioning_id` único por intento permite verificar si ya
   existe una instancia creada antes de crear otra.
-- AC-001.10: El rollback destruye contenedor Medusa, DB del tenant, proyecto
-  Convoy y proyecto n8n creados en ese intento.
+- AC-001.10: El rollback destruye contenedor Medusa, DB del tenant y los
+  objetos del tenant en Convoy y n8n, sin tocar los de otros tenants.
 - AC-001.11: El tenant queda en `provisioning_failed` y puede reintentarse
   manualmente desde el Panel Admin.
 
@@ -112,7 +112,7 @@ sistema no deje recursos huérfanos.
 ## SPEC-002: Ingesta de webhooks (Convoy → n8n → Medusa)
 
 **Prioridad:** P0
-**Dependencias:** SPEC-001 (tenant con proyecto Convoy y n8n)
+**Dependencias:** SPEC-001 (tenant con sus objetos en Convoy y n8n)
 
 ### Contexto
 Los pedidos entran por webhooks de los canales. Convoy recibe, valida firma,
@@ -168,8 +168,8 @@ exitosos por tenant y por canal.
 - RF-002.1: Convoy debe tener un source por canal y un endpoint por tenant
   (o un endpoint compartido con routing por `owner_id`, según decisión de
   `[NEEDS CLARIFICATION]`).
-- RF-002.2: n8n debe tener un workflow template por canal, clonado al proyecto
-  del tenant.
+- RF-002.2: n8n debe tener un workflow template por canal, clonado para cada
+  tenant.
 - RF-002.3: La normalización debe ser **stateless** y no decidir estados
   finales; solo llama a la API de Medusa.
 
@@ -312,7 +312,7 @@ cambia.
 - AC-004.4: Cada cambio de estado en Medusa dispara un evento
   `order.status_changed` hacia Novu con `tenant_id`, `order_id`,
   `customer_id`, `new_status`, `old_status`.
-- AC-004.5: Novu resuelve el canal según las preferencias del consumidor
+- AC-004.5: El Medusa del tenant resuelve el canal según las preferencias del consumidor
   final y las credenciales del comerciante.
 - AC-004.6: La notificación por WebSocket/Inbox llega en menos de 2 segundos
   desde el cambio de estado.
@@ -342,7 +342,7 @@ Como comerciante, quiero recibir notificaciones de eventos operativos
 
 ### Requisitos funcionales
 - RF-004.1: Novu debe estar configurado con **Contexts** por tenant para
-  aislar credenciales y preferencias.
+  aislar credenciales. Las preferencias se guardan en la base del tenant.
 - RF-004.2: Los eventos se publican desde Medusa o desde un subscriber de
   Medusa hacia Novu.
 - RF-004.3: Telegram es el canal de pruebas en desarrollo (gratuito).
@@ -359,8 +359,8 @@ Como comerciante, quiero recibir notificaciones de eventos operativos
 - `[NEEDS CLARIFICATION]` ¿El consumidor final tiene una cuenta en la app para
   gestionar preferencias, o las preferencias se manejan por un link mágico en
   el SMS/email?
-- `[NEEDS CLARIFICATION]` ¿Qué pasa con las notificaciones si el tenant está
-  suspendido por impago? ¿Se pausan también o se dejan activas?
+
+Resuelta en SPEC-004 y SPEC-008: con el tenant suspendido no sale ningún aviso.
 
 ---
 
@@ -383,7 +383,7 @@ Como operador, quiero ver todos los tenants con su estado (`active`,
 - AC-005.1: El listado muestra `name`, `country`, `plan`, `status`,
   `created_at`, `channels_active`.
 - AC-005.2: El detalle muestra los IDs cruzados (`convoy_project_id`,
-  `n8n_project_id`, `medusa_instance_id`, `keygate_customer_id`).
+  `n8n_credential_id`, `medusa_instance_id`, `keygate_customer_id`).
 - AC-005.3: El detalle muestra el estado de salud de cada componente
   (healthcheck más reciente).
 
@@ -401,9 +401,9 @@ Como operador, quiero suspender un tenant manualmente (botón) y que se
 ejecute la secuencia de baja controlada.
 
 **Criterios de aceptación:**
-- AC-005.6: El botón "Suspender" ejecuta: Keygate suspende licencia → Convoy
-  desactiva proyecto → n8n pausa workflows → login bloqueado en Panel Usuario
-  y Medusa Admin.
+- AC-005.6: El botón "Suspender" ejecuta: Keygate suspende licencia → se retiran las rutas del
+  tenant → Convoy pausa sus endpoints → n8n desactiva sus workflows → acceso bloqueado en Panel
+  Usuario y Medusa Admin. La API ya existe (SPEC-008); falta el botón.
 - AC-005.7: El tenant queda en `suspended`; no se borran datos.
 - AC-005.8: Existe un botón "Reactivar" que revierte la secuencia sin
   re-provisionar.
@@ -432,15 +432,11 @@ Como operador, quiero crear hasta 3 usuarios por tenant con roles
 - Facturación automática (Fase 2).
 
 ### Preguntas abiertas
-- `[NEEDS CLARIFICATION]` ¿El Panel Admin tiene autenticación propia o usa el
-  mismo proveedor de identidad que el Panel Usuario? (Recomendación: propio,
-  con MFA obligatorio para operadores.)
-- `[NEEDS CLARIFICATION]` ¿Los operadores pueden tener roles (super-admin,
-  soporte, solo lectura) o todos ven todo?
-- `[NEEDS CLARIFICATION]` ¿El listado de tenants debe paginar y filtrar por
-  país/plan/estado desde el MVP?
-- `[NEEDS CLARIFICATION]` ¿La suspensión manual requiere un motivo obligatorio
-  registrado en auditoría?
+Resueltas en [`specs/006-admin-panel/spec.md`](specs/006-admin-panel/spec.md): cuentas propias para los
+operadores con segundo factor obligatorio; dos roles, administrador y lectura; listado con páginas,
+búsqueda y filtros por país, plan y estado desde el MVP.
+
+Resuelta en SPEC-008: la suspensión manual exige un motivo, que queda en la auditoría.
 
 ---
 
@@ -632,6 +628,7 @@ con sandbox/mocks hasta obtener aprobación de cada partner.
 
 **Prioridad:** P1
 **Dependencias:** SPEC-001 (alta de tenant)
+**Estado:** API implementada en `specs/005-license-suspension`; los botones están en el Panel Admin (SPEC-005).
 
 ### Contexto
 Keygate gestiona planes, entitlements y el ciclo de vida de la licencia. En
@@ -680,12 +677,9 @@ Como operador, quiero reactivar una licencia suspendida sin re-provisionar.
 - Licencias de prueba con expiración automática (Fase 2).
 
 ### Preguntas abiertas
-- `[NEEDS CLARIFICATION]` ¿Qué entitlements concretos tiene cada plan?
-  (¿Cantidad de canales? ¿Cantidad de pedidos? ¿Solo features?)
-- `[NEEDS CLARIFICATION]` ¿La suspensión de Keygate debe ser automática al
-  detectar impago de Stripe en Fase 2, o siempre manual?
-- `[NEEDS CLARIFICATION]` ¿El `license_key` se entrega al cliente o queda
-  solo como referencia interna del operador?
+Resueltas en [`specs/005-license-suspension/spec.md`](specs/005-license-suspension/spec.md): `starter`
+admite hasta 2 sources y `pro` hasta 5; la suspensión es manual en el MVP y su automatización queda para
+la Fase 2; la `license_key` es solo una referencia interna del operador.
 
 ---
 
@@ -782,11 +776,9 @@ en tiempo real cuando el dato lo permite.
 | SPEC-004 | ¿Novu por API o SDK? | Integración |
 | SPEC-004 | ¿Credenciales en Novu o en gestor propio? | Seguridad |
 | SPEC-004 | ¿Cuenta del consumidor final o link mágico? | UX |
-| SPEC-004 | ¿Notificaciones pausadas si tenant suspendido? | Ciclo de vida |
 | SPEC-005 | ¿Auth propia del Panel Admin o compartida? | Seguridad |
 | SPEC-005 | ¿Roles de operadores? | RBAC |
 | SPEC-005 | ¿Paginación/filtros desde MVP? | UX |
-| SPEC-005 | ¿Motivo obligatorio en suspensión? | Auditoría |
 | SPEC-006 | ¿API BFF en FastAPI o Medusa directo? | Arquitectura frontend |
 | SPEC-006 | ¿Método de login? | Autenticación |
 | SPEC-006 | ¿Funciona offline? | UX |
@@ -795,9 +787,6 @@ en tiempo real cuando el dato lo permite.
 | SPEC-007 | ¿Fixtures en repo o mock server? | Testing |
 | SPEC-007 | ¿Límites de tasa conocidos? | Rate limiting |
 | SPEC-007 | ¿Polling en MVP o Fase 2? | Alcance |
-| SPEC-008 | ¿Entitlements concretos por plan? | Modelo comercial |
-| SPEC-008 | ¿Suspensión automática en Fase 2? | Automatización |
-| SPEC-008 | ¿`license_key` visible al cliente? | Seguridad |
 | SPEC-009 | ¿Cálculo en tiempo real o pre-agregado? | Performance |
 | SPEC-009 | ¿Período máximo de consulta? | Performance |
 | SPEC-009 | ¿Exports síncronos o asíncronos? | UX |

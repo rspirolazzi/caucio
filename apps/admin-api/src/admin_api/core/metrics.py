@@ -28,6 +28,27 @@ CLEANUP_ATTEMPTS = Counter(
     ["status"],
     registry=REGISTRY,
 )
+NOTIFICATION_ATTEMPTS = Counter(
+    "admin_api_notification_attempts_total",
+    "Notification attempts by channel and outcome: accepted or not by Novu, and its result",
+    ["channel", "outcome"],
+    registry=REGISTRY,
+)
+NOTIFICATION_LATENCY = Histogram(
+    "admin_api_notification_latency_seconds",
+    "Time from the event until Novu accepted its first attempt",
+    ["channel"],
+    buckets=(0.25, 0.5, 1, 2, 5, 10, 30, 60, 300, 3600, 86400),
+    registry=REGISTRY,
+)
+
+LICENSE_OPERATION_DURATION = Histogram(
+    "admin_api_license_operation_duration_seconds",
+    "Duration of each run of a suspension or reactivation. Its count is the number of runs",
+    ["action", "outcome"],
+    buckets=(0.5, 1, 2, 5, 10, 20, 30, 60, 120, 300),
+    registry=REGISTRY,
+)
 
 
 def metrics_output() -> bytes:

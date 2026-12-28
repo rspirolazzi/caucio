@@ -1,5 +1,9 @@
 from __future__ import annotations
 
+import asyncio
+import time
+from dataclasses import replace
+
 import httpx
 
 from admin_api.core.config import Settings
@@ -26,7 +30,10 @@ class HttpHealthProbe:
                 response = await client.get(url)
         except httpx.HTTPError:
             return HealthResult(component, False, error_code=f"{component.upper()}_UNAVAILABLE")
-        return HealthResult(component, 200 <= response.status_code < 300)
+        healthy = 200 <= response.status_code < 300
+        return HealthResult(
+            component, healthy, error_code=None if healthy else f"{component.upper()}_UNHEALTHY"
+        )
 
     async def check_component(
         self, component: str, ctx: ProvisioningContext, medusa_ref: ExternalRef | None = None
@@ -66,7 +73,12 @@ class HttpHealthProbe:
     async def check_all(
         self, ctx: ProvisioningContext, medusa_ref: ExternalRef | None = None
     ) -> list[HealthResult]:
-        return [
-            await self.check_component(component, ctx, medusa_ref)
-            for component in ("keygate", "convoy", "n8n", "medusa")
-        ]
+        async def timed(component: str) -> HealthResult:
+            started = time.monotonic()
+            result = await self.check_component(component, ctx, medusa_ref)
+            return replace(result, latency_ms=round((time.monotonic() - started) * 1000))
+
+        # At the same time: the answer takes as long as the slowest one, not as their sum.
+        return list(
+            await asyncio.gather(*map(timed, ("keygate", "convoy", "n8n", "medusa")))
+        )

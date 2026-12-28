@@ -19,6 +19,7 @@ from admin_api.domain.provisioning import (
 )
 from admin_api.domain.tenant import Tenant, TenantChannel, TenantStatus
 from admin_api.schemas.tenants import TenantCreateRequest
+from admin_api.services.licensing.plans import ensure_within_limit, plan_limit
 from admin_api.services.provisioning.idempotency import request_hash, slugify
 
 
@@ -83,6 +84,7 @@ async def create_tenant(
     request: TenantCreateRequest,
     idempotency_key: str,
     operator: OperatorPrincipal,
+    stack: Any,
 ) -> IntakeResult:
     payload = request.model_dump(mode="json")
     payload_hash = request_hash(payload)
@@ -105,6 +107,9 @@ async def create_tenant(
             detail="A tenant with the same public identifier already exists",
         )
 
+    max_sources = await plan_limit(stack, request.plan_code)
+    ensure_within_limit(limit=max_sources, requested=len(request.channels))
+
     tenant_id = uuid.uuid4()
     tenant = Tenant(
         id=tenant_id,
@@ -112,6 +117,7 @@ async def create_tenant(
         name=request.name,
         country_code=request.country_code,
         plan_code=request.plan_code,
+        max_sources=max_sources,
         status=TenantStatus.PROVISIONING,
         created_by=operator.subject,
     )

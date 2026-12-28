@@ -1,0 +1,493 @@
+openapi: 3.1.0
+info:
+  title: Tenant notifications
+  version: 1.0.0
+  description: >-
+    API interna de cada Medusa, consumida por el backend del Panel Usuario (SPEC-006) y por la
+    plataforma. X-Actor-Id identifica al panel_user y su rol se valida en cada operación.
+servers:
+  - url: http://medusa-tenant:9000/internal/notifications
+security:
+  - internalToken: []
+paths:
+  /channels:
+    get:
+      operationId: listChannels
+      summary: Listar canales del tenant (admin)
+      parameters:
+        - {name: X-Actor-Id, in: header, required: true, schema: {type: string, maxLength: 255}}
+      responses:
+        "200":
+          description: Canales sin valores secretos
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: {$ref: "#/components/schemas/Channel"}
+        "401":
+          description: Token ausente o inválido
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "403":
+          description: El rol no permite la operación
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+  /channels/{channel}:
+    parameters:
+      - $ref: "#/components/parameters/Channel"
+    patch:
+      operationId: setChannelEnabled
+      summary: Habilitar o deshabilitar un canal (admin)
+      parameters:
+        - {name: X-Actor-Id, in: header, required: true, schema: {type: string, maxLength: 255}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [is_enabled]
+              properties:
+                is_enabled: {type: boolean}
+      responses:
+        "200":
+          description: Canal actualizado
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Channel"}
+        "401":
+          description: Token ausente o inválido
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "403":
+          description: El rol no permite la operación
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "422":
+          description: Solicitud inválida
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+  /channels/{channel}/credentials:
+    parameters:
+      - $ref: "#/components/parameters/Channel"
+    put:
+      operationId: putCredentials
+      summary: Crear o reemplazar credenciales (admin)
+      description: in_app no admite credenciales y responde 422.
+      parameters:
+        - {name: X-Actor-Id, in: header, required: true, schema: {type: string, maxLength: 255}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "./gateway.openapi.yaml#/components/schemas/ChannelCredentials"}
+      responses:
+        "200":
+          description: Canal configurado
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Channel"}
+        "401":
+          description: Token ausente o inválido
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "403":
+          description: El rol no permite la operación
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "409":
+          description: El tenant está suspendido
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "422":
+          description: Solicitud inválida
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "502":
+          description: Novu rechazó la operación
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "503":
+          description: Servicio no disponible
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+    delete:
+      operationId: deleteCredentials
+      summary: Eliminar credenciales (admin)
+      parameters:
+        - {name: X-Actor-Id, in: header, required: true, schema: {type: string, maxLength: 255}}
+      responses:
+        "204": {description: Eliminadas}
+        "401":
+          description: Token ausente o inválido
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "403":
+          description: El rol no permite la operación
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "409":
+          description: El tenant está suspendido
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "422":
+          description: Solicitud inválida
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "502":
+          description: Novu rechazó la operación
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "503":
+          description: Servicio no disponible
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+  /channels/{channel}/test-message:
+    parameters:
+      - $ref: "#/components/parameters/Channel"
+    post:
+      operationId: testChannel
+      summary: Enviar una prueba (admin)
+      parameters:
+        - {name: X-Actor-Id, in: header, required: true, schema: {type: string, maxLength: 255}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              description: >-
+                Para Telegram, el destino es el chat_id de una conversación ya iniciada con el bot.
+              required: [destination]
+              properties:
+                destination: {type: string, maxLength: 255}
+      responses:
+        "202":
+          description: >-
+            Prueba enviada. Se espera su resultado unos segundos; si sigue en sent, se consulta en
+            /deliveries.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [delivery_id, status]
+                properties:
+                  delivery_id: {type: string, format: uuid}
+                  status: {$ref: "#/components/schemas/DeliveryStatus"}
+                  reason: {type: ["string", "null"]}
+        "401":
+          description: Token ausente o inválido
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "403":
+          description: El rol no permite la operación
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "409":
+          description: El canal no está configurado
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "422":
+          description: Solicitud inválida
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "503":
+          description: Notificaciones no habilitadas en el tenant
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+  /deliveries:
+    get:
+      operationId: listDeliveries
+      summary: Consultar envíos (admin)
+      parameters:
+        - {name: X-Actor-Id, in: header, required: true, schema: {type: string, maxLength: 255}}
+        - {name: delivery_id, in: query, schema: {type: string, format: uuid}}
+        - {name: order_id, in: query, schema: {type: string}}
+        - {name: status, in: query, schema: {$ref: "#/components/schemas/DeliveryStatus"}}
+        - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 200, default: 50}}
+        - {name: cursor, in: query, schema: {type: string}}
+      responses:
+        "200":
+          description: Página de envíos, del más reciente al más antiguo
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, next_cursor]
+                properties:
+                  items:
+                    type: array
+                    items: {$ref: "#/components/schemas/Delivery"}
+                  next_cursor: {type: ["string", "null"]}
+        "401":
+          description: Token ausente o inválido
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "403":
+          description: El rol no permite la operación
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "422":
+          description: Solicitud inválida
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+  /me/preferences:
+    get:
+      operationId: getMyPreferences
+      summary: Leer la preferencia del usuario
+      parameters:
+        - {name: X-Actor-Id, in: header, required: true, schema: {type: string, maxLength: 255}}
+      responses:
+        "200":
+          description: Preferencia vigente
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/MerchantPreference"}
+        "401":
+          description: Token ausente o inválido
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "403":
+          description: El rol no permite la operación
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+    put:
+      operationId: putMyPreferences
+      summary: Cambiar la preferencia del usuario
+      parameters:
+        - {name: X-Actor-Id, in: header, required: true, schema: {type: string, maxLength: 255}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/MerchantPreference"}
+      responses:
+        "200":
+          description: Preferencia guardada
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/MerchantPreference"}
+        "401":
+          description: Token ausente o inválido
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "403":
+          description: El rol no permite la operación
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "422":
+          description: Solicitud inválida
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+  /me/inbox-session:
+    post:
+      operationId: createMyInboxSession
+      summary: Abrir la bandeja del usuario del panel (admin y write)
+      parameters:
+        - {name: X-Actor-Id, in: header, required: true, schema: {type: string, maxLength: 255}}
+      responses:
+        "201":
+          description: Sesión de corta vida
+          content:
+            application/json:
+              schema: {$ref: "./gateway.openapi.yaml#/components/schemas/InboxSession"}
+        "401":
+          description: Token ausente o inválido
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "403":
+          description: El rol no permite la operación
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "503":
+          description: Servicio no disponible
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+  /orders/{order_id}/tracking-link:
+    parameters:
+      - {name: order_id, in: path, required: true, schema: {type: string}}
+    post:
+      operationId: getTrackingLink
+      summary: Obtener el enlace del pedido, y crearlo si no existe (admin y write)
+      parameters:
+        - {name: X-Actor-Id, in: header, required: true, schema: {type: string, maxLength: 255}}
+      responses:
+        "200":
+          description: Enlace vigente
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [url, expires_at]
+                properties:
+                  url: {type: string, format: uri}
+                  expires_at: {type: ["string", "null"], format: date-time}
+        "401":
+          description: Token ausente o inválido
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "403":
+          description: El rol no permite la operación
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "404":
+          description: Recurso no encontrado
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "410":
+          description: Enlace no disponible
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "503":
+          description: La página de seguimiento no está configurada
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+    delete:
+      operationId: revokeTrackingLink
+      summary: Revocar el enlace; el siguiente pedido de enlace emite otro (admin y write)
+      parameters:
+        - {name: X-Actor-Id, in: header, required: true, schema: {type: string, maxLength: 255}}
+      responses:
+        "204": {description: Revocado}
+        "401":
+          description: Token ausente o inválido
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "403":
+          description: El rol no permite la operación
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "404":
+          description: Recurso no encontrado
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+  /ingestion-failures:
+    post:
+      operationId: reportIngestionFailure
+      summary: Informar un fallo definitivo de ingesta (solo plataforma)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [channel, reason, count, window_start]
+              properties:
+                channel: {type: string, maxLength: 64}
+                reason: {type: string, maxLength: 64}
+                count: {type: integer, minimum: 1}
+                window_start: {type: string, format: date-time}
+      responses:
+        "202": {description: Registrado o agrupado con el existente}
+        "401":
+          description: Token ausente o inválido
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "422":
+          description: Solicitud inválida
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+components:
+  securitySchemes:
+    internalToken: {type: apiKey, in: header, name: X-Internal-Token}
+  parameters:
+    Channel:
+      name: channel
+      in: path
+      required: true
+      schema: {type: string, enum: [in_app, email, sms, telegram]}
+  schemas:
+    Error:
+      type: object
+      required: [code, message]
+      properties:
+        code: {type: string}
+        message: {type: string}
+    DeliveryStatus:
+      type: string
+      enum: [pending, sent, delivered, failed, expired, suspended, disabled, unavailable]
+    Channel:
+      type: object
+      additionalProperties: false
+      required: [channel, is_configured, is_enabled, updated_at]
+      properties:
+        channel: {type: string, enum: [in_app, email, sms, telegram]}
+        is_configured: {type: boolean}
+        is_enabled: {type: boolean}
+        sender: {type: ["string", "null"]}
+        updated_at:
+          type: ["string", "null"]
+          format: date-time
+          description: Nulo si el canal nunca se configuró
+    Delivery:
+      type: object
+      additionalProperties: false
+      required: [id, event_type, recipient_type, channel, status, attempts, occurred_at, updated_at]
+      properties:
+        id: {type: string, format: uuid}
+        event_type: {type: string}
+        order_id: {type: ["string", "null"]}
+        recipient_type: {type: string, enum: [consumer, merchant]}
+        destination_masked: {type: ["string", "null"]}
+        channel: {type: string, enum: [in_app, email, sms, telegram, none]}
+        status: {$ref: "#/components/schemas/DeliveryStatus"}
+        attempts: {type: integer}
+        reason: {type: ["string", "null"]}
+        occurred_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+    MerchantPreference:
+      type: object
+      additionalProperties: false
+      required: [email_enabled]
+      properties:
+        email_enabled: {type: boolean}
