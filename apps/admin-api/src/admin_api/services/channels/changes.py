@@ -19,7 +19,7 @@ from admin_api.domain.channel_changes import (
 )
 from admin_api.domain.channels import Channel
 from admin_api.domain.ingestion import SourceConfigStatus
-from admin_api.domain.tenant import Tenant, TenantChannel, TenantStatus
+from admin_api.domain.tenant import Tenant, TenantChannel
 from admin_api.integrations.convoy_read import count_pending
 from admin_api.integrations.protocols import IntegrationError
 from admin_api.services.channels.queries import get_change, unfinished_changes
@@ -27,21 +27,14 @@ from admin_api.services.ingestion.source_config import get_source_config, get_te
 from admin_api.services.licensing.operations import ABANDONED_AFTER, ensure_no_operation
 from admin_api.services.licensing.plans import ensure_room_for_source
 from admin_api.services.licensing.resources import count_enabled_sources
+from admin_api.services.tenants.status import ensure_active
 
 logger = get_logger(__name__)
 
 
 async def _lock_active_tenant(session: AsyncSession, tenant_id: uuid.UUID) -> Tenant:
     tenant = await ensure_no_operation(session, tenant_id)
-    if tenant.status == TenantStatus.SUSPENDED:
-        raise ConflictError(
-            code=ErrorCode.TENANT_SUSPENDED,
-            detail="The channels of a suspended tenant cannot change",
-        )
-    if tenant.status != TenantStatus.ACTIVE:
-        raise ConflictError(
-            code=ErrorCode.INVALID_TENANT_STATUS, detail="The tenant is not active"
-        )
+    ensure_active(tenant)
     return tenant
 
 

@@ -290,7 +290,8 @@ async function claimDelivery(pool: Pool): Promise<DeliveryRow | undefined> {
        LEFT JOIN notification_consumer consumer
          ON claimed.recipient_type = 'consumer' AND consumer.id::text = claimed.recipient_id
        LEFT JOIN panel_user person
-         ON claimed.recipient_type = 'merchant' AND person.id::text = claimed.recipient_id`
+         ON claimed.recipient_type = 'merchant' AND person.id::text = claimed.recipient_id
+        AND person.revoked_at IS NULL`
   )
   return result.rows[0]
 }

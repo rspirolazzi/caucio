@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import uuid
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from admin_api.domain.channels import Channel
@@ -19,6 +19,7 @@ from admin_api.integrations.protocols import (
     LicenseState,
     PlanInfo,
     ProvisioningContext,
+    RecordList,
     SecretRef,
     UserResult,
     UserSpec,
@@ -62,7 +63,7 @@ class FakeState:
     databases: dict[str, str] = field(default_factory=dict)
     roles: set[str] = field(default_factory=set)
     containers: dict[str, ContainerSpec] = field(default_factory=dict)
-    medusa_users: dict[str, list[dict[str, str]]] = field(default_factory=dict)
+    medusa_users: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
     medusa_orders: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
     medusa_order_alerts: list[dict[str, Any]] = field(default_factory=list)
     medusa_order_state_catalogs: dict[str, list[dict[str, Any]]] = field(
@@ -266,14 +267,16 @@ class FakeConvoy:
             _named(self.state.convoy["subscriptions"], name, "convoy-subscription")
         )
 
-    async def list_events(self, project_id: str, *, source_id: str) -> list[dict[str, Any]]:
-        return [e for e in self.state.convoy["events"] if e["source_id"] == source_id]
+    async def list_events(
+        self, project_id: str, *, source_id: str, params: dict[str, Any] | None = None
+    ) -> RecordList:
+        return RecordList(e for e in self.state.convoy["events"] if e["source_id"] == source_id)
 
     async def list_event_deliveries(
         self, project_id: str, *, endpoint_id: str, params: dict[str, Any] | None = None
-    ) -> list[dict[str, Any]]:
+    ) -> RecordList:
         deliveries = self.state.convoy["event_deliveries"]
-        return [d for d in deliveries if d["endpoint_id"] == endpoint_id]
+        return RecordList(d for d in deliveries if d["endpoint_id"] == endpoint_id)
 
     async def _existing_endpoint(self, endpoint_id: str, step: str) -> None:
         await _maybe_fail(self.state, self.failure_step, step)
@@ -461,41 +464,20 @@ class FakeMedusa:
         self, instance_ref: ExternalRef, ctx: ProvisioningContext, users: list[UserSpec]
     ) -> list[UserResult]:
         await _maybe_fail(self.state, self.failure_step, "initial_users")
-        stored = self.state.medusa_users.setdefault(str(ctx.tenant_id), [])
         results: list[UserResult] = []
         for user in users:
-            existing = next(
-                (item for item in stored if item["email"].lower() == str(user.email).lower()),
-                None,
-            )
-            if existing is None:
-                existing = {
-                    "external_id": str(uuid.uuid4()),
-                    "created_at": datetime.now(UTC).isoformat(),
-                    "email": str(user.email),
-                    "role": user.role.value,
-                }
-                stored.append(existing)
-            results.append(
-                UserResult(
-                    external_id=existing["external_id"],
-                    email=existing["email"],
-                    role=PanelUserRole(existing["role"]),
-                )
-            )
+            email = str(user.email).lower()
+            stored = self._panel_users(instance_ref)
+            saved = next((item for item in stored if item["email"] == email), None)
+            if saved is None or saved["revoked_at"]:
+                saved = await self.create_panel_user(instance_ref, email, user.role, "initial")
+            results.append(UserResult(external_id=saved["id"], email=email, role=user.role))
         return results
 
-    async def delete_initial_users(
-        self, instance_ref: ExternalRef, users: list[UserResult | str]
-    ) -> None:
-        emails = {
-            item if isinstance(item, str) else item.email
-            for item in users
-        }
-        for tenant_users in self.state.medusa_users.values():
-            tenant_users[:] = [
-                item for item in tenant_users if item["email"] not in emails
-            ]
+    async def delete_initial_users(self, instance_ref: ExternalRef, user_ids: list[str]) -> None:
+        for user in self._panel_users(instance_ref):
+            if user["id"] in user_ids:
+                user.update(status="revoked", revoked_at=datetime.now(UTC).isoformat())
 
     async def delete_instance(self, instance_ref: ExternalRef) -> None:
         await self.docker_runtime.remove_container(instance_ref.external_id)
@@ -552,25 +534,87 @@ class FakeMedusa:
             self.state.medusa_order_alerts.append(alert)
         return existing
 
+    def _panel_users(self, instance_ref: ExternalRef) -> list[dict[str, Any]]:
+        tenant_id = self._instances.get(instance_ref.external_id)
+        if tenant_id is None:
+            raise IntegrationError("MEDUSA_UNAVAILABLE", "Unknown Medusa instance", transient=True)
+        return self.state.medusa_users[tenant_id]
+
+    def _current_user(self, instance_ref: ExternalRef, user_id: str) -> dict[str, Any]:
+        for user in self._panel_users(instance_ref):
+            if user["id"] == user_id and user["revoked_at"] is None:
+                return user
+        raise IntegrationError("PANEL_USER_NOT_FOUND", "The user does not exist")
+
+    @staticmethod
+    def _view(user: dict[str, Any]) -> dict[str, Any]:
+        return {key: value for key, value in user.items() if key != "password"}
+
     async def list_panel_users(
         self, instance_ref: ExternalRef, *, internal_token: str | None = None
     ) -> list[dict[str, Any]]:
         await _maybe_fail(self.state, self.failure_step, "medusa_users")
-        tenant_id = self._instances.get(instance_ref.external_id)
-        if tenant_id is None:
-            raise IntegrationError("MEDUSA_UNAVAILABLE", "Unknown Medusa instance", transient=True)
-        return [
-            {
-                "id": user["external_id"],
-                "email": user["email"],
-                "role": user["role"],
-                "status": user.get("status", "pending"),
-                "password_expires_at": user.get("password_expires_at"),
-                "created_at": user["created_at"],
-                "revoked_at": user.get("revoked_at"),
-            }
-            for user in self.state.medusa_users[tenant_id]
-        ]
+        return [self._view(user) for user in self._panel_users(instance_ref)]
+
+    async def create_panel_user(
+        self,
+        instance_ref: ExternalRef,
+        email: str,
+        role: PanelUserRole,
+        password: str,
+        *,
+        internal_token: str | None = None,
+    ) -> dict[str, Any]:
+        users = self._panel_users(instance_ref)
+        current = [user for user in users if user["revoked_at"] is None]
+        if any(user["email"] == email for user in current):
+            raise IntegrationError("USER_ALREADY_EXISTS", "There is a user with this email")
+        if len(current) >= 3:
+            raise IntegrationError("MAX_USERS_REACHED", "The tenant has no room for more users")
+        now = datetime.now(UTC)
+        user = next((item for item in users if item["email"] == email), None)
+        if user is None:
+            user = {"id": str(uuid.uuid4()), "email": email, "created_at": now.isoformat()}
+            users.append(user)
+        user.update(role=role.value, revoked_at=None)
+        return self._reset_password(user, password)
+
+    def _reset_password(self, user: dict[str, Any], password: str) -> dict[str, Any]:
+        expires_at = (datetime.now(UTC) + timedelta(days=7)).isoformat()
+        user.update(password=password, status="pending", password_expires_at=expires_at)
+        return self._view(user)
+
+    async def change_panel_user_role(
+        self,
+        instance_ref: ExternalRef,
+        user_id: str,
+        role: PanelUserRole,
+        expected_role: PanelUserRole,
+        *,
+        internal_token: str | None = None,
+    ) -> dict[str, Any]:
+        user = self._current_user(instance_ref, user_id)
+        if user["role"] not in {role.value, expected_role.value}:
+            raise IntegrationError("STALE_DATA", "The role changed meanwhile")
+        user["role"] = role.value
+        return self._view(user)
+
+    async def revoke_panel_user(
+        self, instance_ref: ExternalRef, user_id: str, *, internal_token: str | None = None
+    ) -> None:
+        if all(user["id"] != user_id for user in self._panel_users(instance_ref)):
+            raise IntegrationError("PANEL_USER_NOT_FOUND", "The user does not exist")
+        await self.delete_initial_users(instance_ref, [user_id])
+
+    async def set_temporary_password(
+        self,
+        instance_ref: ExternalRef,
+        user_id: str,
+        password: str,
+        *,
+        internal_token: str | None = None,
+    ) -> dict[str, Any]:
+        return self._reset_password(self._current_user(instance_ref, user_id), password)
 
     async def set_merchant_name(
         self, instance_ref: ExternalRef, name: str, *, internal_token: str | None = None
@@ -625,7 +669,7 @@ class FakeMedusa:
             alerts = [alert for alert in alerts if alert.get("resolved_at")]
         if resolved is False:
             alerts = [alert for alert in alerts if not alert.get("resolved_at")]
-        return alerts[:limit]
+        return sorted(alerts, key=lambda alert: str(alert["detected_at"]), reverse=True)[:limit]
 
     _BASE_STATES = [
         ("CREATED", "order.status.created", "Creado", False, 1),
@@ -891,8 +935,7 @@ class FakeMedusa:
                 item.get("role") in {"admin", "write"}
                 for users in self.state.medusa_users.values()
                 for item in users
-                if item.get("external_id") == actor.get("id")
-                or item.get("email") == actor.get("id")
+                if actor.get("id") in {item["id"], item["email"]} and item["revoked_at"] is None
             )
             if not allowed:
                 raise IntegrationError("FORBIDDEN", "The actor cannot transition order states")

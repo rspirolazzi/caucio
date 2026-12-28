@@ -13,6 +13,7 @@ import { t } from "@/i18n";
 import { request } from "@/lib/api/client";
 import { ApiError } from "@/lib/api/errors";
 import { useResource } from "@/lib/api/use-resource";
+import { blocked } from "@/lib/blocked";
 import { type ChannelChange, type ChannelState, isUnfinished } from "@/lib/channels";
 import { labelOf } from "@/lib/labels";
 import { failureText } from "@/lib/provisioning";
@@ -57,15 +58,6 @@ function useAction(send: () => Promise<unknown>, refresh: () => Promise<unknown>
   }
   return { busy, error, run };
 }
-
-/** It says why it does nothing, and keeps the focus. */
-const blocked = (id: string | undefined, onClick: () => void) => ({
-  "aria-disabled": id ? true : undefined,
-  "aria-describedby": id,
-  onClick: () => {
-    if (!id) onClick();
-  },
-});
 
 function Failure({ change }: { change: ChannelChange }) {
   const { action, failed_step: step, error_code: code } = change;

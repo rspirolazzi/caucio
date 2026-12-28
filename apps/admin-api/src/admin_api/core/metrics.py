@@ -50,6 +50,25 @@ LICENSE_OPERATION_DURATION = Histogram(
     registry=REGISTRY,
 )
 
+CHANNEL_CHANGE_DURATION = Histogram(
+    "admin_api_channel_change_duration_seconds",
+    "Duration of each run of a change of channel. Its count is the number of runs",
+    ["action", "outcome"],
+    buckets=(0.5, 1, 2, 5, 10, 20, 30, 60, 120, 300),
+    registry=REGISTRY,
+)
+OPERATOR_LOGINS = Counter(
+    "admin_api_operator_logins_total",
+    "Attempts to enter the admin panel by outcome: succeeded, setup or rejected",
+    ["outcome"],
+    registry=REGISTRY,
+)
+OPERATOR_LOCKS = Counter(
+    "admin_api_operator_locks_total",
+    "Accounts of operators locked after too many failed attempts",
+    registry=REGISTRY,
+)
+
 
 def metrics_output() -> bytes:
     return generate_latest(REGISTRY)

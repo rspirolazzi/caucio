@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import re
+import uuid
 from datetime import timedelta
 
-from sqlalchemy import delete, select, update
+from sqlalchemy import and_, delete, or_, select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from admin_api.core.config import Settings
@@ -11,10 +13,12 @@ from admin_api.core.errors import (
     AppError,
     ConflictError,
     ErrorCode,
+    NotFoundError,
     ServiceUnavailableError,
     UnauthorizedError,
 )
 from admin_api.core.logging import get_logger
+from admin_api.core.metrics import OPERATOR_LOCKS, OPERATOR_LOGINS
 from admin_api.db.base import utcnow
 from admin_api.domain.activity import ActivityOutcome, ActivityTarget, OperatorActivity
 from admin_api.domain.operators import (
@@ -127,6 +131,7 @@ def _count_failure(session: AsyncSession, operator: Operator, correlation_id: st
         return
     operator.failed_attempts = 0
     operator.locked_until = utcnow() + LOCK_DURATION
+    OPERATOR_LOCKS.inc()
     session.add(
         OperatorActivity(
             actor=operator.email,
@@ -139,6 +144,11 @@ def _count_failure(session: AsyncSession, operator: Operator, correlation_id: st
     )
 
 
+def _rejection() -> UnauthorizedError:
+    OPERATOR_LOGINS.labels(outcome="rejected").inc()
+    return UnauthorizedError("The credentials are not valid", code=ErrorCode.INVALID_CREDENTIALS)
+
+
 async def log_in(
     session: AsyncSession,
     operator: Operator | None,
@@ -149,14 +159,11 @@ async def log_in(
     correlation_id: str,
 ) -> tuple[str, OperatorSession, Operator]:
     """Every rejection is the same and takes about the same time, whatever the reason."""
-    rejection = UnauthorizedError(
-        "The credentials are not valid", code=ErrorCode.INVALID_CREDENTIALS
-    )
     # Without a connection to the database during the calculation, which can wait for others.
     await session.commit()
     if operator is None or not _accepts_attempts(operator):
         await verify_password(password, UNKNOWN_ACCOUNT_HASH)
-        raise rejection
+        raise _rejection()
     verified_hash = operator.password_hash
     password_matches = await verify_password(password, verified_hash)
 
@@ -164,11 +171,11 @@ async def log_in(
     operator = await _lock(session, operator)
     if not _accepts_attempts(operator) or operator.password_hash != verified_hash:
         await session.rollback()
-        raise rejection
+        raise _rejection()
     if not password_matches or not await _is_valid(session, operator, code, settings):
         _count_failure(session, operator, correlation_id)
         await session.commit()
-        raise rejection
+        raise _rejection()
 
     operator.failed_attempts, operator.locked_until = 0, None
     stage = SessionStage.SETUP if pending_steps(operator) else SessionStage.ACTIVE
@@ -176,6 +183,7 @@ async def log_in(
         operator.last_login_at = utcnow()
     token, row = await create_session(session, operator.id, stage)
     await session.commit()
+    OPERATOR_LOGINS.labels(outcome="succeeded" if stage == SessionStage.ACTIVE else "setup").inc()
     return token, row, operator
 
 
@@ -293,35 +301,129 @@ async def _replace_recovery_codes(
     )
 
 
-async def _set_temporary_password(operator: Operator) -> str:
+async def _new_temporary_password() -> tuple[str, str]:
+    """The password and its hash, which takes long: it is made before locking anything."""
     password = generate_temporary_password()
-    operator.password_hash = await hash_password(password)
+    return password, await hash_password(password)
+
+
+def _set_temporary_password(operator: Operator, password_hash: str) -> None:
+    operator.password_hash = password_hash
     operator.must_change_password = True
     operator.password_expires_at = utcnow() + TEMPORARY_PASSWORD_LIFETIME
-    return password
 
 
 async def create_operator(
     session: AsyncSession, email: str, role: OperatorRole
 ) -> tuple[Operator, str]:
     """The caller commits. The temporary password is not stored anywhere."""
+    already_exists = ConflictError(
+        code=ErrorCode.OPERATOR_ALREADY_EXISTS, detail="There is an operator with that email"
+    )
+    password, password_hash = await _new_temporary_password()
     if await find_operator(session, email) is not None:
-        raise ConflictError(
-            code=ErrorCode.OPERATOR_ALREADY_EXISTS, detail="There is an operator with that email"
-        )
+        raise already_exists
     operator = Operator(email=normalize_email(email), role=role)
-    password = await _set_temporary_password(operator)
+    _set_temporary_password(operator, password_hash)
     session.add(operator)
-    await session.flush()
+    try:
+        await session.flush()
+    except IntegrityError as exc:
+        # Somebody else created it at the same time.
+        await session.rollback()
+        raise already_exists from exc
+    return operator, password
+
+
+async def list_operators(session: AsyncSession) -> list[Operator]:
+    return list((await session.execute(select(Operator).order_by(Operator.email))).scalars())
+
+
+def _is_active_admin(operator: Operator) -> bool:
+    return operator.role == OperatorRole.ADMIN and operator.status == OperatorStatus.ACTIVE
+
+
+async def _lock_with_admins(
+    session: AsyncSession, operator_id: uuid.UUID
+) -> tuple[Operator, bool]:
+    """The operator, and whether it is the only active administrator.
+
+    The administrators stay locked until the caller commits, so that two changes at the same
+    time do not leave the platform without any.
+    """
+    rows = await session.execute(
+        select(Operator)
+        .where(
+            or_(
+                Operator.id == operator_id,
+                and_(Operator.role == OperatorRole.ADMIN, Operator.status == OperatorStatus.ACTIVE),
+            )
+        )
+        # Always in the same order, so that two changes do not wait for each other.
+        .order_by(Operator.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    locked = {operator.id: operator for operator in rows.scalars()}
+    if operator_id not in locked:
+        raise NotFoundError(code=ErrorCode.OPERATOR_NOT_FOUND, detail="The operator does not exist")
+    admins = [operator.id for operator in locked.values() if _is_active_admin(operator)]
+    return locked[operator_id], admins == [operator_id]
+
+
+def _last_admin() -> ConflictError:
+    return ConflictError(
+        code=ErrorCode.LAST_ADMIN, detail="The platform needs at least one active administrator"
+    )
+
+
+async def update_operator(
+    session: AsyncSession,
+    operator_id: uuid.UUID,
+    *,
+    role: OperatorRole,
+    status: OperatorStatus,
+    expected_role: OperatorRole,
+    expected_status: OperatorStatus,
+) -> Operator:
+    """The caller commits. Any change closes the sessions of the operator."""
+    operator, is_last_admin = await _lock_with_admins(session, operator_id)
+    if (operator.role, operator.status) != (expected_role, expected_status):
+        raise ConflictError(
+            code=ErrorCode.STALE_DATA, detail="The operator changed after it was read"
+        )
+    if (role, status) == (expected_role, expected_status):
+        return operator
+    if is_last_admin:
+        raise _last_admin()
+    operator.role, operator.status = role, status
+    await revoke_operator_sessions(session, operator.id)
+    return operator
+
+
+async def reset_operator_access(
+    session: AsyncSession, operator_id: uuid.UUID
+) -> tuple[Operator, str]:
+    """The caller commits. The only administrator recovers the access from the server."""
+    password, password_hash = await _new_temporary_password()
+    operator, is_last_admin = await _lock_with_admins(session, operator_id)
+    if is_last_admin:
+        raise _last_admin()
+    await _start_again(session, operator, password_hash)
     return operator, password
 
 
 async def reset_access(session: AsyncSession, operator: Operator) -> str:
-    """Password and second factor start again. The caller commits."""
-    operator = await _lock(session, operator)
-    password = await _set_temporary_password(operator)
+    """For the server, which can also recover the only administrator. The caller commits."""
+    password, password_hash = await _new_temporary_password()
+    await _start_again(session, await _lock(session, operator), password_hash)
+    return password
+
+
+async def _start_again(session: AsyncSession, operator: Operator, password_hash: str) -> None:
+    """New password, and the second factor has to be configured again."""
+    _set_temporary_password(operator, password_hash)
     operator.mfa_secret = operator.mfa_confirmed_at = operator.mfa_last_step = None
     operator.failed_attempts, operator.locked_until = 0, None
     await _replace_recovery_codes(session, operator, [])
     await revoke_operator_sessions(session, operator.id)
-    return password

@@ -129,7 +129,7 @@ async def test_the_fifth_failure_locks_for_fifteen_minutes(client, session_facto
     # A correct one starts the count again.
     for _ in range(4):
         rejected(await log_in(client, account, password="x"))
-    assert (await log_in(client, account, code_for(account.secret, -1))).status_code == 200
+    assert (await log_in(client, account, account.codes[0])).status_code == 200
     # Passwords and codes count together.
     for _ in range(3):
         rejected(await log_in(client, account, password="x"))

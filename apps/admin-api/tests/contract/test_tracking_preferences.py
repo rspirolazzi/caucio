@@ -335,7 +335,8 @@ async def test_the_merchant_shares_and_revokes_the_link(postgres_container) -> N
         await DispatchTenant(connection, url, None).order("one")  # type: ignore[arg-type]
         for role in ("admin", "write", "read"):
             await connection.execute(
-                "INSERT INTO panel_user (email, role, password_hash) VALUES ($1, $2, 'x')",
+                "INSERT INTO panel_user (email, role, password_hash, must_change_password)"
+                " VALUES ($1, $2, 'x', false)",
                 f"{role}@example.com", role,
             )
         out = run(url, """

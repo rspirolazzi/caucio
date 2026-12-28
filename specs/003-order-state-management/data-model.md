@@ -147,6 +147,8 @@ Además de los campos de SPEC-002 (`canonical_status`, `raw_status`, `channel`,
 
 ### `panel_user` y roles (existente)
 
+Un usuario revocado o con contraseña temporal no puede cambiar estados (SPEC-005): recibe `403`.
+
 `panel_user.role` es `admin`, `write` o `read`. Las transiciones de usuario consultan ese rol:
 
 - `admin` y `write`: pueden iniciar transiciones;
@@ -263,7 +265,7 @@ CREATED -> IN_PREPARATION -> LISTO -> IN_TRANSIT -> DELIVERED
 ### Transición manual de usuario
 
 1. Requiere el token interno del tenant y un actor `user` con `id` válido.
-2. Busca el actor en `panel_user`; `admin`/`write` autorizados, `read` `403 FORBIDDEN`.
+2. Busca el actor en `panel_user`; `admin`/`write` activos autorizados, los demás `403`.
 3. Valida el `to_status` contra la versión fijada al pedido.
 4. Inserta la entrada de historial con `changed_by`, canal `panel` y `idempotency_key`.
 5. Actualiza el estado y confirma.

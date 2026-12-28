@@ -1,8 +1,12 @@
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from tests.helpers import intake_tenant, run_attempt
+from tests.node_helpers import run_medusa
+from tests.tenant_db import tenant_database
 
 
 async def _tenant_with_alerts(db_session, settings, stack):
@@ -84,3 +88,20 @@ async def test_ingestion_alerts_read_from_tenant_medusa_with_filters(
     )
     assert len(next_page.json()["items"]) == 1
     assert next_page.json()["items"][0]["id"] != limited.json()["items"][0]["id"]
+
+
+@pytest.mark.integration
+async def test_the_newest_alerts_first(postgres_container) -> None:
+    """Nothing resolves them, so the old ones would fill the only page that is seen."""
+    async with tenant_database(postgres_container) as (connection, url):
+        await connection.executemany(
+            "INSERT INTO order_ingestion_alert (order_id, channel, external_order_id, event_id,"
+            " raw_status, canonical_status, detected_at)"
+            " VALUES ($1, 'rappi', $1, $1, 'x', 'CREATED', '2026-01-01'::date + $2::int)",
+            [(f"o{day}", day) for day in range(3)],
+        )
+        found = run_medusa(f"""
+const {{ listMappingAlerts }} = await load("services/order-ingestion.ts");
+const rows = await listMappingAlerts(database({json.dumps(url)}), {{ resolved: false, limit: 2 }});
+emit(rows.map((row) => row.order_id));""")
+        assert found == ["o2", "o1"]

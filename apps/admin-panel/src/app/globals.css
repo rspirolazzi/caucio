@@ -159,6 +159,8 @@ code { font-family: var(--font-mono); font-size: 0.875rem; }
 
 .table tbody th { font-weight: 600; }
 .table tbody tr:last-child > * { border-bottom: 0; }
+.table__detail { display: block; min-width: 11rem; color: var(--neutral-600); font-size: 0.875rem; }
+.table time { display: inline-block; min-width: 6rem; }
 .table__empty { color: var(--neutral-600); text-align: center; }
 
 .status {
@@ -478,4 +480,6 @@ a.button { text-decoration: none; }
 }
 .channel__head h3 { margin: 0; font-size: 1rem; }
 .channel .actions + .actions { margin-top: 0.75rem; }
+.actions + .table-scroll, .copy-text + p { margin-top: 1rem; }
+.table-scroll + .field__hint { margin: 0.75rem 0 0; }
 .dialog ul { margin-bottom: 1rem; }

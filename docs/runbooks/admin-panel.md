@@ -1,8 +1,34 @@
 # Runbook: Panel Admin
 
-Puesta en marcha y operación del panel del operador (SPEC-005, `specs/006-admin-panel`). El panel está en
-desarrollo: por ahora se puede entrar con segundo factor y consultar los comercios. Las altas y los cambios se
-hacen todavía con la API.
+Puesta en marcha y operación del panel del operador (SPEC-005, `specs/006-admin-panel`). Desde el panel se
+administran comercios, licencias, canales, usuarios y operadores. La consola solo hace falta para crear o
+recuperar al primer administrador.
+
+## Puesta en marcha
+
+1. Completar las variables de [Configuración](#configuración) en `apps/admin-api/.env`.
+2. Levantar los servicios y aplicar las migraciones, hasta la `0007`:
+
+   ```bash
+   docker compose --env-file apps/admin-api/.env \
+     -f infra/compose/docker-compose.yml --profile integrations up --build -d
+   docker compose --env-file apps/admin-api/.env -f infra/compose/docker-compose.yml \
+     exec admin-fastapi alembic upgrade head
+   ```
+
+3. Crear el primer administrador, como indica [Operadores](#operadores), y entrar en `ADMIN_PANEL_BASE_URL`.
+
+Si la plataforma ya tenía comercios, además:
+
+4. Actualizar sus contenedores con la imagen nueva de Medusa:
+   [procedimiento](license-suspension.md#actualizar-los-contenedores-medusa-ya-creados). Hasta entonces el panel
+   avisa que esa instancia tiene una versión anterior. Después, generar una contraseña nueva a cada usuario.
+5. Borrar las contraseñas iniciales que guardaban las versiones anteriores. Ya no se usan. Se puede repetir:
+
+   ```bash
+   docker compose --env-file apps/admin-api/.env -f infra/compose/docker-compose.yml \
+     exec admin-fastapi python -m admin_api.scripts.delete_initial_passwords
+   ```
 
 ## Configuración
 
@@ -21,6 +47,25 @@ La API no arranca con `APP_ENV` distinto de `local` si falta la clave, si la dir
 `AUTH_MODE` es `dev`. Con `AUTH_MODE=dev` se acepta además el token fijo de `DEV_BEARER_TOKEN`. Ya no hay
 ingreso con `oidc`: esas variables se pueden borrar.
 
+### HTTPS
+
+Fuera de `local` el panel necesita HTTPS: con él, la cookie se llama `__Host-caucio_admin_session` y el navegador
+solo la envía cifrada. El Traefik de `infra/compose` escucha en el puerto 80, sin certificado. En producción hay
+que terminar HTTPS delante, o agregarle un punto de entrada con certificado, y publicar ahí `ADMIN_PANEL_HOST`.
+Esa configuración depende del servidor y no está incluida.
+
+El límite de ingresos es por dirección de origen. Detrás de otro proxy, Traefik ve la dirección del proxy y todos
+comparten el límite, salvo que se configure `forwardedHeaders.trustedIPs`.
+
+### Rotar la clave del segundo factor
+
+1. Generar otra y ponerla primero, separada por una coma: `OPERATOR_MFA_ENCRYPTION_KEY=NUEVA,ANTERIOR`.
+2. Recrear `admin-fastapi`. Lo nuevo se cifra con la primera y lo anterior se sigue leyendo.
+3. No quitar la anterior mientras haya operadores que configuraron su acceso con ella: no se vuelve a cifrar solo.
+   Para retirarla, restablecer antes el acceso de cada uno.
+
+Si la clave se filtró, restablecer el acceso de todos los operadores y dejar solo la nueva.
+
 ## Operadores
 
 El primer administrador se crea en el servidor. No hay cuenta ni contraseña predeterminada:
@@ -34,10 +79,19 @@ Muestra una sola vez una contraseña temporal, que vence a los 7 días. Con ella
 el panel pide una contraseña propia, configura la app autenticadora y muestra 10 códigos de recuperación.
 `create-admin` se rechaza si ya hay un administrador activo.
 
+Los demás operadores se crean en **Operadores**, que también cambia roles, desactiva, vuelve a activar y
+restablece accesos. Cualquiera de esos cambios cierra las sesiones de la cuenta.
+
+- Siempre queda un administrador activo: el último no se puede desactivar, pasar a lectura ni restablecer
+  desde el panel (`LAST_ADMIN`). Si perdió su acceso, se recupera con `reset-access` en el servidor.
+- Un administrador recién creado ya cuenta como activo, aunque no haya configurado su acceso. Antes de
+  desactivar a los demás, comprobar que pudo ingresar.
+- Restablecer el acceso propio no se ofrece: lo hace otro administrador.
+
 | Problema | Qué hacer |
 |---|---|
 | Perdió el teléfono | Entrar con un código de recuperación. Cada uno sirve una vez |
-| Perdió la contraseña, o el teléfono y los códigos | `reset-access --email <correo>`, con el mismo comando. Cierra sus sesiones y empieza de nuevo la configuración |
+| Perdió la contraseña, o el teléfono y los códigos | Otro administrador restablece su acceso en **Operadores**. Si no hay otro: `reset-access --email <correo>`, con el mismo comando. Cierra sus sesiones y empieza de nuevo la configuración |
 | Los datos son correctos y no entra | Puede estar bloqueado: 5 fallos seguidos bloquean 15 minutos y quedan en `operator_activity` como `lockAccount`. `reset-access` también desbloquea |
 | No se aceptan los códigos de ningún operador | Revisar la hora del servidor. Si el registro dice `operator_second_factor_not_decrypted`, cambió `OPERATOR_MFA_ENCRYPTION_KEY` |
 
@@ -124,6 +178,49 @@ hora la mantiene cerrada aunque ese paso haya fallado.
 
 Un cambio sin novedades por 2 minutos se vuelve a encolar solo.
 
+## Usuarios del comercio
+
+La pestaña "Usuarios" administra a las personas que van a usar el Panel Usuario. Se guardan solo en el Medusa de
+cada comercio, con un máximo de 3 sin contar los revocados.
+
+- **Agregar** pide correo y rol, y muestra una contraseña temporal **una sola vez**. Hay que entregarla por un
+  medio seguro. Vence a los 7 días y se cambia en el primer acceso.
+- **Nueva contraseña** reemplaza la actual. Sirve si se perdió, venció o nunca se entregó, como en los usuarios
+  creados durante el alta.
+- **Cambiar rol** vale desde la próxima acción. Si otra persona lo cambió antes, avisa y muestra el actual.
+- **Revocar** corta el acceso y los avisos en el momento y conserva la autoría de lo que hizo. Si es el único
+  administrador, avisa y lo permite. Volver a agregar el mismo correo lo recupera.
+- Con el comercio suspendido no se cambia nada.
+
+Si se corta la conexión al crear un usuario, puede haber quedado creado sin que se viera su contraseña: aparece en
+la lista y se le genera otra.
+
+Quien tiene una contraseña temporal recibe `403 PASSWORD_CHANGE_REQUIRED` en todo lo que intente. **La pantalla para
+entrar y cambiarla llega con el Panel Usuario (SPEC-006)**; hasta entonces solo existe la operación interna
+`POST /internal/panel-users/change-password` de Medusa, sin publicar.
+
+Los comercios creados con una imagen anterior de Medusa responden `TENANT_INSTANCE_OUTDATED` hasta actualizar su
+contenedor. Después, sus usuarios necesitan una contraseña nueva: las anteriores dejan de servir.
+
+## Entrada de pedidos
+
+La pestaña "Entrada de pedidos" responde si los pedidos de un comercio están llegando. Sirve también con el comercio
+suspendido y con rol de lectura. No muestra compradores, contenido de pedidos ni el texto de error de otros servicios.
+
+| Resultado | Qué significa | Qué hacer |
+|---|---|---|
+| Entregado | Llegó al workflow del canal | Nada |
+| En camino | Convoy lo aceptó y lo está entregando o reintentando | Esperar |
+| Fallido | Se agotaron los reintentos | Revisar n8n y Medusa, y [reenviarlo](license-suspension.md) |
+| Descartado | Llegó con la entrada del canal detenida, por ejemplo durante una suspensión | [Reenviarlo](license-suspension.md) si corresponde |
+
+- Cada número cuenta un aviso del canal: un pedido nuevo o un cambio de estado. Los repetidos no se cuentan.
+- "1000 o más" significa que había demasiados datos para leerlos todos. Con un período más corto el número es exacto.
+- Las cantidades y la lista se congelan al abrir la página. "Actualizar" las vuelve a pedir.
+- **Estados sin reconocer** sale del Medusa del comercio, por eso puede verse aunque Convoy no responda. El pedido
+  conserva su último estado conocido. La solución es ampliar el [perfil del canal](webhook-ingestion.md). Estas
+  alertas no se cierran solas.
+
 ## Publicación
 
 El servicio `admin-panel` está en el perfil `integrations` y no publica puertos. Los workers escriben la ruta
@@ -136,6 +233,25 @@ minuto y dirección.
 Todas las rutas de `/admin` pasan por `authorize_operator`. El rol de lectura no puede cambiar nada, y cada
 acción se guarda en `operator_activity` **antes** de ejecutarse: si no se puede guardar, responde `503` y no
 se ejecuta. Una acción sin resultado significa que el proceso se cortó y hay que comprobar qué llegó a hacer.
+
+**Actividad** la muestra con filtros por comercio, autor y día. En una suspensión, un canal o un alta, el
+resultado es el de la operación en este momento, no el de la solicitud. `Sin confirmar` es la acción sin
+resultado. La referencia es el `X-Correlation-ID` que se busca en los registros.
+
+## Métricas
+
+| Métrica | Qué cuenta |
+|---|---|
+| `admin_api_operator_logins_total` | Ingresos por `outcome`: `succeeded`, `setup` (falta configurar el acceso) o `rejected` |
+| `admin_api_operator_locks_total` | Cuentas bloqueadas por fallos seguidos |
+| `admin_api_channel_change_duration_seconds` | Duración de cada cambio de canal, con `action` y `outcome`. Su cuenta es la cantidad |
+
+Ninguna nombra a un operador ni a un comercio. Las dos primeras están en `/metrics` de la API. **La de canales la
+registra el worker, que todavía no expone `/metrics`**: por ahora se consulta en el evento
+`channel_change_finished` de sus registros, campo `duration_seconds`.
+
+Un aumento de `rejected` o de los bloqueos puede ser un intento de adivinar contraseñas: la actividad dice sobre
+qué cuentas. Los correos que no existen quedan sin autor, porque alguien puede haber escrito su contraseña ahí.
 
 ## Desarrollo de la interfaz
 
@@ -153,8 +269,57 @@ de la API. `npm run api:types` genera los tipos desde la API y necesita el `.ven
 `npm run e2e` prueba los recorridos en un navegador. Compila el panel y levanta la API con integraciones falsas y
 una base SQLite en `apps/admin-panel/.e2e`; usa los puertos 3101 y 8100 y no necesita Docker. La primera vez hay
 que instalar el navegador con `npx playwright install chromium`, o indicar otro en `E2E_CHROMIUM_PATH`.
+`operators.spec.ts` corre al final, porque desactiva a los demás administradores. Para correrlo solo:
+`npx playwright test operators --no-deps`.
 
-## Comprobado con servicios reales
+## Prueba completa con servicios reales (T098, 2026-12-28)
+
+Los servicios de `infra/compose/docker-compose.yml` en un proyecto aparte y descartable, con las imágenes recién
+construidas: Keygate 0.1.23, Convoy v26.11.1, n8n 3.7.5, Traefik v3.1, la API, los dos workers, el panel y cinco
+comercios con Medusa 2.25.3. Los recorridos se hicieron en Chromium sobre `http://admin.localhost`. Novu se
+reemplazó por un servicio de prueba.
+
+| Medida | Objetivo | Resultado |
+|---|---|---|
+| Formulario de alta (SC-001) | Menos de 3 minutos | Un solo formulario, sin otra herramienta. **El tiempo de una persona no se midió**: el recorrido automático tarda 1 s |
+| Página del listado con más de 500 comercios (SC-002) | Menos de 2 s en el 95 % | 20 páginas: mediana 0,16 s, máximo 0,90 s. La búsqueda sin acento tarda 0,06 s |
+| Avance de un alta (SC-003) | Menos de 5 s | Se ve entre 0,2 y 1,3 s después (4 pasos medidos) |
+| Agregar o quitar un canal (SC-006) | Menos de 2 minutos en el 95 % | 24 cambios, todos durante el alta de otro comercio: máximo 1,35 s al agregar y 2,62 s al quitar |
+| Pedidos de los otros dos canales durante esos cambios | Ninguno perdido | 60 enviados y 60 guardados |
+
+| Prueba | Resultado |
+|---|---|
+| Primer ingreso | Contraseña nueva, segundo factor y 10 códigos. Antes de terminar, la API responde `403` |
+| Rechazos | Mismo mensaje y tiempos parecidos (0,5 s) con contraseña incorrecta o correo inexistente |
+| 5 fallos y después los datos correctos | Rechazado, con 15 minutos de bloqueo |
+| Repetir un código o un código de recuperación | Rechazado |
+| 31 minutos sin uso, con una pantalla que se actualiza sola | La sesión vence. El ingreso aparece encima y se sigue en la misma página |
+| `/api/internal`, `/api/metrics` y `/api/docs` por la dirección pública | `404` |
+| Alta con doble clic | Un solo comercio |
+| `starter` con 3 canales | El formulario no se envía |
+| Alta con n8n detenido | Paso fallido con el texto en español; el reintento termina |
+| Medusa detenido | Solo `medusa` figura caído |
+| Cambiar el nombre con pedidos entrando | 14 enviados y 14 guardados. El seguimiento muestra el nombre nuevo |
+| Cambiarlo desde dos ventanas | La segunda recibe `409` |
+| Suspender y dar de alta solo con el teclado | Se completan |
+| Quitar un canal con un pedido pendiente | Avisa 1 pendiente. Después: dirección `404`, nada suyo en Convoy ni en n8n, y sus pedidos siguen en Medusa |
+| Volver a agregarlo | Entra un pedido nuevo. Uno anterior reenviado no se duplica |
+| Quitar un canal con n8n detenido | Queda incompleto y la dirección ya está cerrada. Suspender y reactivar funciona; después el reintento lo completa |
+| Dos canales a la vez con un solo lugar | Uno se rechaza |
+| 3 usuarios a la vez con 2 lugares | Entran 2; el resto, `422 MAX_USERS_REACHED` |
+| Contraseña temporal, revocación y comercio suspendido | `403` hasta cambiarla y después de revocar; el historial conserva su autor; suspendido no se cambia nada |
+| Entrada de pedidos | Cuenta el entregado, el fallido y el estado sin reconocer, sin datos de compradores. Con Convoy detenido avisa que no hay datos |
+| Rol de lectura, y desactivar con la sesión abierta | `403` al modificar; `401` en la siguiente acción |
+| Dos administradores se desactivan a la vez | Queda uno |
+| API cortada durante un alta | Queda "Sin confirmar" |
+| `UPDATE` y `DELETE` sobre la actividad | Los rechaza la base |
+| Secretos (SC-007) | Contraseñas, códigos, sesiones, licencias, HMAC y tokens (57 valores) no aparecen en respuestas, registros ni tablas de la plataforma |
+| Accesibilidad | Sin problemas en axe en las pantallas recorridas, y sin bloqueos de la política de seguridad |
+
+Sin probar: HTTPS, el envío real por Novu, agregar un canal con n8n detenido y actualizar un comercio creado con una
+imagen anterior.
+
+## Pruebas previas (T003, 2026-12-27)
 
 El 2026-12-27, con instancias descartables de Convoy v26.11.1, n8n 3.7.5, Traefik 3.1 y Next.js 16.5.3. El
 diseño se mantiene.

@@ -416,7 +416,7 @@ export async function listMappingAlerts(
   } else if (options.resolved === false) {
     clauses.push("resolved_at IS NULL")
   }
-  const limit = Math.max(1, Math.min(200, Number(options.limit || 50)))
+  const limit = Math.max(1, Math.min(1000, Number(options.limit || 50)))
   values.push(limit)
   const where = clauses.length ? `WHERE ${clauses.join(" AND ")}` : ""
   const result = await pool.query(
@@ -424,7 +424,7 @@ export async function listMappingAlerts(
             canonical_status, detected_at, resolved_at
        FROM order_ingestion_alert
        ${where}
-      ORDER BY detected_at ASC
+      ORDER BY detected_at DESC, id
       LIMIT $${values.length}`,
     values
   )

@@ -72,8 +72,8 @@ forman parte de este runbook.
 
 - Los secretos por tenant están en el gestor de secretos; la base de plataforma solo guarda
   referencias. No copiar valores a tickets, logs o capturas.
-- La entrega de contraseñas temporales a los usuarios iniciales corresponde al flujo de gestión de
-  usuarios del Panel Admin (SPEC-005). No se expone la contraseña por la API de provisioning.
+- Las contraseñas temporales de los usuarios iniciales se generan y entregan desde el
+  [Panel Admin](admin-panel.md#usuarios-del-comercio). No se expone la contraseña por la API de provisioning.
 - Los logs del worker incluyen `tenant_id`, `provisioning_id` y paso; no deben incluir tokens,
   contraseñas ni cabeceras de autorización.
 - `admin-worker` es el único componente con socket de Docker, y corre como `root` para usarlo. No montar

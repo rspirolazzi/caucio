@@ -55,6 +55,12 @@ El cambio de plan se rechaza con `409 LICENSE_REVOKED` si la licencia está revo
 `409 LICENSE_MISSING` si no existe en Keygate. Pedir el plan vigente responde `200` sin efectos ni
 auditoría; si Keygate tiene otro, lo corrige.
 
+## Cambios de canal sin terminar
+
+Desde SPEC-005 un canal puede estar a medio agregar o quitar. Los pasos de suspender y reactivar lo ignoran: no
+esperan recursos que quizás no existan ni vuelven a publicar su dirección. El cambio se rechaza con el comercio
+suspendido y se reintenta al reactivarlo. Las dos operaciones usan el mismo bloqueo por comercio.
+
 ## Límite de canales
 
 | Momento | Regla | Si Keygate no responde |

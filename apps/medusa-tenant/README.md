@@ -23,14 +23,17 @@ provisioning.
 - `src/api/internal/orders/route.ts`: `POST /internal/orders` con token interno del tenant, 201 en
   creación, 200 en actualización, 401 sin token y 422 para payload inválido.
 - `src/api/internal/orders/alerts/route.ts`: `GET /internal/orders/alerts` con filtros
-  `channel`/`resolved`, `limit` y `next_cursor`.
+  `channel`/`resolved` y `limit`, las más recientes primero.
 - `src/lib/internal-auth.ts`: comparación del header `X-Internal-Token` contra el secreto inyectado
   por tenant; nunca devuelve el valor esperado.
 - `src/api/health/route.ts`: endpoint `/health` que usa el healthcheck del worker.
-- `src/api/internal/panel-users/route.ts`: alta idempotente de usuarios iniciales con rol
-  `admin|write|read` y contraseña temporal hasheada.
-- `src/api/internal/panel-users/[email]/route.ts`: eliminación de un usuario inicial durante el
-  rollback.
+- `src/api/internal/panel-users/`: usuarios del comercio con rol `admin|write|read`, hasta 3 sin contar los
+  revocados. Crear, cambiar el rol, revocar, contraseña temporal y cambio de contraseña, según el
+  [contrato](../../specs/006-admin-panel/contracts/medusa-panel-users.openapi.yaml).
+- `src/lib/passwords.ts`: scrypt con 32 MB por cálculo, para que varios a la vez entren en la memoria del
+  contenedor. Los hashes de versiones anteriores no se aceptan.
+- `src/lib/panel-actor.ts`: resuelve a la persona en cada solicitud. Rechaza a quien fue revocado o no cambió
+  su contraseña temporal.
 - `src/i18n/es-AR.json`: labels en español de los estados canónicos. La clave canónica permanece en
   inglés.
 
@@ -108,8 +111,8 @@ informe; los campos de canal se actualizan en la misma transacción lógica del 
 ## Límites actuales
 
 Los estados custom se agregan como versiones de datos del catálogo (no con una migración de código
-por tenant); no se editan workflows de n8n desde este runtime. La autenticación del Panel Usuario se
-definirá sobre `panel_user` en la especificación del panel, no en este provisioning. La lectura de
+por tenant); no se editan workflows de n8n desde este runtime. El ingreso al Panel Usuario y su límite de
+intentos se definen en SPEC-006; acá solo está `change-password`, que valida la contraseña y la cambia. La lectura de
 alertas usa `limit` y devuelve `next_cursor: null` en esta entrega.
 
 ## Catálogo versionado de estados (SPEC-003)

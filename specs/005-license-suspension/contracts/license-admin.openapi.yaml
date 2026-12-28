@@ -3,13 +3,14 @@ info:
   title: Admin Tenant License API
   version: 1.0.0
   description: |
-    Plan, suspensión y reactivación de un tenant. Requiere el permiso `platform_admin`.
+    Plan, suspensión y reactivación de un tenant. Requiere la sesión de un operador;
+    para modificar, con rol de administrador.
     Las reglas y los pasos están en license-operations.md. Los errores usan
     `application/problem+json`, como el resto de la API administrativa.
 servers:
   - url: /
 security:
-  - bearerAuth: []
+  - session: []
 paths:
   /admin/tenants/{tenant_id}/license:
     parameters:
@@ -149,7 +150,11 @@ paths:
         '422': { $ref: '#/components/responses/Invalid' }
 components:
   securitySchemes:
-    bearerAuth: { type: http, scheme: bearer, bearerFormat: JWT }
+    session:
+      type: apiKey
+      in: cookie
+      name: __Host-caucio_admin_session
+      description: Sesión de un operador del Panel Admin (cookie), con rol de administrador para modificar. Ver specs/006-admin-panel/contracts/operator-access.md.
   parameters:
     TenantId:
       { name: tenant_id, in: path, required: true, schema: { type: string, format: uuid } }

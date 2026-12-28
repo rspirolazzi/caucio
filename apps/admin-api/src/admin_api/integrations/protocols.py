@@ -17,6 +17,12 @@ class IntegrationError(Exception):
         self.transient = transient
 
 
+class RecordList(list[dict[str, Any]]):
+    """What was read from a service. `truncated` if there are more, older ones."""
+
+    truncated = False
+
+
 def medusa_internal_url(slug: str) -> str:
     """Address of a tenant's Medusa inside the platform network."""
     return f"http://medusa-backend-{slug}:9000"
@@ -182,11 +188,13 @@ class ConvoyAdapter(Protocol):
         self, project_ref: ExternalRef, slug: str, channel: Channel
     ) -> None: ...
 
-    async def list_events(self, project_id: str, *, source_id: str) -> list[dict[str, Any]]: ...
+    async def list_events(
+        self, project_id: str, *, source_id: str, params: dict[str, Any] | None = None
+    ) -> RecordList: ...
 
     async def list_event_deliveries(
         self, project_id: str, *, endpoint_id: str, params: dict[str, Any] | None = None
-    ) -> list[dict[str, Any]]: ...
+    ) -> RecordList: ...
 
     async def health(self) -> HealthResult: ...
 
@@ -261,7 +269,7 @@ class MedusaAdapter(Protocol):
     ) -> list[UserResult]: ...
 
     async def delete_initial_users(
-        self, instance_ref: ExternalRef, users: list[UserResult | str]
+        self, instance_ref: ExternalRef, user_ids: list[str]
     ) -> None: ...
 
     async def delete_instance(self, instance_ref: ExternalRef) -> None: ...
@@ -269,6 +277,39 @@ class MedusaAdapter(Protocol):
     async def list_panel_users(
         self, instance_ref: ExternalRef, *, internal_token: str | None = None
     ) -> list[dict[str, Any]]: ...
+
+    async def create_panel_user(
+        self,
+        instance_ref: ExternalRef,
+        email: str,
+        role: PanelUserRole,
+        password: str,
+        *,
+        internal_token: str | None = None,
+    ) -> dict[str, Any]: ...
+
+    async def change_panel_user_role(
+        self,
+        instance_ref: ExternalRef,
+        user_id: str,
+        role: PanelUserRole,
+        expected_role: PanelUserRole,
+        *,
+        internal_token: str | None = None,
+    ) -> dict[str, Any]: ...
+
+    async def revoke_panel_user(
+        self, instance_ref: ExternalRef, user_id: str, *, internal_token: str | None = None
+    ) -> None: ...
+
+    async def set_temporary_password(
+        self,
+        instance_ref: ExternalRef,
+        user_id: str,
+        password: str,
+        *,
+        internal_token: str | None = None,
+    ) -> dict[str, Any]: ...
 
     async def set_merchant_name(
         self, instance_ref: ExternalRef, name: str, *, internal_token: str | None = None

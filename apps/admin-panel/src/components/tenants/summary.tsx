@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { CopyText } from "@/components/copy-text";
 import { DateTime } from "@/components/date-time";
 import type { Tone } from "@/components/icon";
@@ -141,6 +142,12 @@ export function TenantSummary() {
             [t("tenants.plan"), tenant.plan_code],
             [t("tenants.created"), <DateTime key="created" value={tenant.created_at} />],
             [t("tenant.updated"), <DateTime key="updated" value={tenant.updated_at} />],
+            [
+              t("activity.title"),
+              <Link key="activity" href={`/activity?tenant_id=${tenant.tenant_id}`}>
+                {t("activity.ofTenant")}
+              </Link>,
+            ],
           ]}
         />
       </Section>

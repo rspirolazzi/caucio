@@ -138,7 +138,7 @@ La API de detalle del tenant expone, por canal, la configuración visible:
 - `ingestion_status`: `pending_credentials`, `configured` o `disabled`.
 
 No expone `source_id`, `endpoint_id`, secretos ni URLs internas de Convoy/n8n en respuestas de
-operador no privilegiado. La API administrativa (`platform_admin`) puede exponer las referencias
+operador no privilegiado. La API administrativa (sesión de operador) puede exponer las referencias
 técnicas necesarias para el diagnóstico.
 
 ## Entidades de la base del tenant (Medusa)
@@ -250,7 +250,9 @@ La lectura de entregas se construye a partir de Convoy, no de una copia propia:
 |---|---|
 | `received` | Cantidad de eventos del proyecto del tenant para el canal y rango solicitados. |
 | `delivered` | Cantidad de event deliveries con estado exitoso. |
-| `failed` | Cantidad de event deliveries con estado fallido o agotado. |
+| `failed` | Cantidad de event deliveries que agotaron sus reintentos (`Failure`). |
+| `discarded` | Cantidad de event deliveries descartadas con el endpoint detenido (`Discarded`). |
+| `truncated` | Hay más datos de los que se leyeron y las cantidades son un mínimo. |
 | `retried` | Cantidad de event deliveries con más de un intento. |
 | `last_error` | Último error informado por Convoy para una entrega fallida. |
 

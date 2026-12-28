@@ -172,13 +172,8 @@ async def cleanup_attempt(
                 _ref(medusa_instances[0]) if medusa_instances else None
             )
             if instance_ref is not None:
-                emails = [
-                    str((resource.resource_metadata or {}).get("email"))
-                    for resource in panel_users
-                    if (resource.resource_metadata or {}).get("email")
-                ]
-                if emails:
-                    await stack.medusa.delete_initial_users(instance_ref, emails)
+                user_ids = [row.external_id for row in panel_users if row.external_id]
+                await stack.medusa.delete_initial_users(instance_ref, user_ids)
             for resource in panel_users:
                 resource.status = ResourceStatus.DELETED
         except IntegrationError as exc:

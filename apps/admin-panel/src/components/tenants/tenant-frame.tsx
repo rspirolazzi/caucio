@@ -22,6 +22,7 @@ export function useTenant() {
 const PAGES: { path: string; label: MessageKey }[] = [
   { path: "", label: "tenant.summary" },
   { path: "/channels", label: "channels.title" },
+  { path: "/ingestion", label: "ingestion.title" },
   { path: "/license", label: "license.title" },
   { path: "/users", label: "tenant.users" },
   { path: "/order-states", label: "tenant.orderStates" },

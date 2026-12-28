@@ -9,6 +9,7 @@ import respx
 
 from admin_api.domain.channels import Channel
 from admin_api.integrations.convoy import ConvoyAdapter
+from admin_api.integrations.convoy_read import count_pending
 from admin_api.integrations.protocols import ExternalRef, IntegrationError, ProvisioningContext
 from admin_api.services.ingestion.channel_profiles import get_channel_profile
 
@@ -318,6 +319,18 @@ async def test_convoy_reads_only_the_channel_of_the_tenant() -> None:
     await adapter.list_event_deliveries("project-1", endpoint_id="endpoint-1")
     assert events.calls[0].request.url.params["sourceId"] == "source-1"
     assert deliveries.calls[0].request.url.params["endpointId"] == "endpoint-1"
+
+
+@respx.mock
+async def test_the_pending_deliveries_are_of_any_date() -> None:
+    """Without dates, Convoy leaves out what is older than seven days."""
+    route = respx.get("http://convoy.test/api/v1/projects/p/eventdeliveries").respond(
+        200, json={"data": {"content": [{"uid": "1", "status": "Scheduled"}]}}
+    )
+    adapter = ConvoyAdapter(base_url="http://convoy.test", token="personal-token")
+    assert await count_pending(adapter, project_id="p", endpoint_id="e") == 1
+    sent = route.calls.last.request.url.params
+    assert sent["startDate"] == "1970-01-01T00:00:00" and "endDate" in sent
 
 
 @respx.mock

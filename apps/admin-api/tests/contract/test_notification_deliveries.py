@@ -32,7 +32,8 @@ class Tenant:
         """Seven deliveries, the last three created at the same time. Returns the ids."""
         for role in ("admin", "write", "read"):
             self.users[role] = str(await self.connection.fetchval(
-                "INSERT INTO panel_user (email, role, password_hash) VALUES ($1, $2, 'x')"
+                "INSERT INTO panel_user (email, role, password_hash, must_change_password)"
+                " VALUES ($1, $2, 'x', false)"
                 " RETURNING id", f"{role}@example.com", role,
             ))
         ids = []

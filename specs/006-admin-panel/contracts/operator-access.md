@@ -49,6 +49,7 @@ En `setup`, cualquier otra ruta responde `403 SETUP_REQUIRED`.
 
 - Crear y restablecer devuelven una contraseña temporal una única vez. Vence a los 7 días.
 - Quitar o desactivar al último administrador activo: `409 LAST_ADMIN`. Vale también sobre uno mismo.
+  Restablecerlo responde lo mismo: se recupera desde el servidor.
 - Cambiar el rol, desactivar o restablecer cierra las sesiones de esa cuenta.
 - Desde el servidor:
 

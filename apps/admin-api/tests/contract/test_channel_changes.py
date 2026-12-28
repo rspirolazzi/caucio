@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import uuid
+from datetime import timedelta
 
 import pytest
 from sqlalchemy import select
 
 from admin_api.api.v1 import admin_channels
+from admin_api.db.base import utcnow
 from admin_api.domain.activity import OperatorActivity
 from admin_api.domain.channel_changes import ChannelChange, ChannelChangeStatus
 from admin_api.domain.channels import Channel
@@ -249,8 +251,9 @@ async def test_the_unfinished_changes_are_always_listed(client, tenant, db_sessi
         ChannelChange(
             tenant_id=tenant.id, channel=Channel.CABIFY, action="add",
             status=ChannelChangeStatus.SUCCEEDED, requested_by="x", last_requested_by="x",
+            created_at=utcnow() + timedelta(seconds=second),
         )
-        for _ in range(60)
+        for second in range(1, 61)
     )
     await db_session.commit()
     items = await listed(client, tenant)

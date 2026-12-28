@@ -111,7 +111,7 @@ export async function attachConsumer(
 
 const MERCHANT_ROLES = ["admin", "write"]
 
-/** The role is checked again before each attempt, because it can change after the event. */
+/** Checked again before each attempt: the person can change role or be revoked after the event. */
 export function receivesMerchantNotices(role: string | null): boolean {
   return role !== null && MERCHANT_ROLES.includes(role)
 }
@@ -128,7 +128,7 @@ export async function loadMerchantRecipients(client: PoolClient): Promise<Mercha
        FROM panel_user person
        LEFT JOIN panel_user_notification_preference preference
          ON preference.panel_user_id = person.id
-      WHERE person.role = ANY ($1)
+      WHERE person.role = ANY ($1) AND person.revoked_at IS NULL
       ORDER BY person.created_at, person.id`,
     [MERCHANT_ROLES]
   )

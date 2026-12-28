@@ -252,8 +252,8 @@ referencias.
 ## 13. Control plane y provisioning implementado (SPEC-001)
 
 La implementación de referencia del alta de tenants vive en `apps/admin-api` (FastAPI + worker
-Celery) y `apps/medusa-tenant` (imagen Medusa por tenant). El Panel Admin Next.js y el Panel
-Usuario Expo no forman parte de esta implementación.
+Celery) y `apps/medusa-tenant` (imagen Medusa por tenant). La interfaz está en `apps/admin-panel`
+(sección 13.5). El Panel Usuario Expo no está implementado.
 
 ### 13.1 API, worker y estado
 
@@ -267,7 +267,8 @@ Usuario Expo no forman parte de esta implementación.
   `tenants.slug`, la de `provisioning_attempts.idempotency_key` y los índices parciales de intentos
   y recursos son la garantía de idempotencia.
 - La API expone consulta de tenant, listado y detalle de intentos, reintento de provisioning y
-  reintento de limpieza. La actualización y la baja definitiva de tenants quedan fuera de alcance.
+  reintento de limpieza. El nombre, el plan, los canales y los usuarios se cambian después del alta; la
+  baja definitiva queda fuera de alcance.
 - El operador entra con la sesión del Panel Admin, con rol de administrador o de lectura; con
   `APP_ENV=local` también se acepta el token fijo de `AUTH_MODE=dev`.
 
@@ -296,7 +297,8 @@ Usuario Expo no forman parte de esta implementación.
   `apps/medusa-tenant/src/i18n/es-AR.json`. Los estados custom quedan para una migración posterior
   del tenant.
 - Los usuarios iniciales se crean en `panel_user` del tenant con rol `admin|write|read` y contraseña
-  temporal; su entrega al usuario queda para el flujo de gestión de usuarios del Panel Admin.
+  al azar que nadie recibe. El operador genera otra desde el Panel Admin cuando la va a entregar. Los usuarios
+  se leen y se modifican siempre en esa base: la plataforma no guarda una copia.
 - En el compose local Medusa conecta directamente contra `postgres-tenants`. En producción se
   configura PgBouncer en modo `session` y se apuntan `TENANT_DB_PGBOUNCER_HOST` y
   `TENANT_DB_PGBOUNCER_PORT` al servicio correspondiente.
@@ -310,6 +312,19 @@ Usuario Expo no forman parte de esta implementación.
   [`apps/medusa-tenant/README.md`](../apps/medusa-tenant/README.md).
 - La guía de validación de la funcionalidad está en
   [`specs/001-tenant-provisioning/quickstart.md`](../specs/001-tenant-provisioning/quickstart.md).
+
+### 13.5 Panel Admin (SPEC-005)
+
+- `apps/admin-panel` es una aplicación Next.js que solo usa la API pública de `admin-api`. Traefik publica las dos
+  bajo el mismo nombre: `/api/admin` y `/api/auth` van a la API y el resto a la interfaz.
+- Los operadores tienen cuentas propias con segundo factor obligatorio y dos roles, administrador y lectura. La
+  sesión es una cookie que JavaScript no puede leer; en la base se guarda solo su hash.
+- Cada cambio se registra en `operator_activity` antes de ejecutarse. La base rechaza modificar o borrar ese
+  registro, y una acción interrumpida queda sin resultado.
+- Agregar o quitar un canal es una operación en segundo plano (`channel_changes`) que cambia solo lo de ese canal
+  en Traefik, Convoy y n8n. Si un servicio falla, queda incompleta y se puede reintentar.
+- Los usuarios del comercio y su nombre se guardan en su Medusa; la plataforma no conserva las contraseñas.
+- Operación, métricas y resultados de las pruebas: [`docs/runbooks/admin-panel.md`](runbooks/admin-panel.md).
 
 ## 14. Ingesta de webhooks de pedidos (SPEC-002)
 
