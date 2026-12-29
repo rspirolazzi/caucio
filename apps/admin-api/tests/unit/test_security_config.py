@@ -31,6 +31,10 @@ def test_production() -> None:
         ({"auth_mode": "dev", "dev_bearer_token": "t"}, "AUTH_MODE=dev is only allowed"),
         ({"admin_panel_base_url": "http://admin.example.com"}, "must be https"),
         ({"admin_panel_base_url": ""}, "must be https"),
+        (
+            {"user_panel_host": "app.example.com", "user_panel_base_url": "http://app.example.com"},
+            "USER_PANEL_BASE_URL must be https",
+        ),
         ({"operator_mfa_encryption_key": ""}, "OPERATOR_MFA_ENCRYPTION_KEY is required"),
         ({"operator_mfa_encryption_key": f"{KEY},CHANGE_ME"}, "has an invalid key"),
         ({"auth_mode": "oidc"}, "auth_mode"),
@@ -41,6 +45,14 @@ def test_what_does_not_start(changes, message: str) -> None:
     with pytest.raises(ValidationError, match=message) as error:
         load(**changes)
     assert KEY not in str(error.value)
+
+
+def test_user_panel_address() -> None:
+    assert load().user_panel_origin == ""
+    assert load(user_panel_host="app.example.com").user_panel_origin == "https://app.example.com"
+    local = {"app_env": "local", "user_panel_host": "app.localhost"}
+    settings = load(**local, user_panel_base_url="http://app.localhost:28080/")
+    assert settings.user_panel_origin == "http://app.localhost:28080"
 
 
 def test_local() -> None:

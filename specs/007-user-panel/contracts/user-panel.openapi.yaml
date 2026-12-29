@@ -1,0 +1,930 @@
+openapi: 3.1.0
+info:
+  title: Panel Usuario
+  version: 1.0.0
+  description: >-
+    API que cada Medusa publica para la aplicación del comerciante. Traefik expone
+    /api/{tenant}/... del dominio de la aplicación y la dirige a /panel/... del Medusa de ese
+    comercio. x-minimum-role es el rol mínimo: read < write < admin; "any" admite también una
+    contraseña temporal sin cambiar. Reglas en access.md, orders.md y ui.md.
+servers:
+  - url: http://app.localhost/api/{tenant}
+    variables:
+      tenant: {default: pizzeria-demo}
+security:
+  - cookie: []
+  - bearer: []
+paths:
+  /session:
+    post:
+      operationId: openSession
+      summary: Ingresar
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/LoginRequest'}
+      responses:
+        '200':
+          description: Correcto
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Session'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '429': {$ref: '#/components/responses/TooMany'}
+    delete:
+      operationId: closeSession
+      summary: Cerrar esta sesión
+      x-minimum-role: any
+      responses:
+        '204':
+          description: Listo
+        '401': {$ref: '#/components/responses/Unauthorized'}
+  /sessions:
+    delete:
+      operationId: closeAllSessions
+      summary: Cerrar todas las sesiones propias
+      x-minimum-role: any
+      responses:
+        '204':
+          description: Listo
+        '401': {$ref: '#/components/responses/Unauthorized'}
+  /me:
+    get:
+      operationId: getMe
+      summary: Cuenta propia y nombre del comercio
+      x-minimum-role: any
+      responses:
+        '200':
+          description: Correcto
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Me'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+  /me/password:
+    put:
+      operationId: changeMyPassword
+      summary: Cambiar la contraseña propia
+      x-minimum-role: any
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/PasswordChange'}
+      responses:
+        '204':
+          description: Listo
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '422': {$ref: '#/components/responses/Invalid'}
+  /me/preferences:
+    get:
+      operationId: getMyPreferences
+      summary: Leer correo y sonido
+      x-minimum-role: write
+      responses:
+        '200':
+          description: Correcto
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Preferences'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+    put:
+      operationId: setMyPreferences
+      summary: Cambiar correo y sonido
+      x-minimum-role: write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/Preferences'}
+      responses:
+        '200':
+          description: Correcto
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Preferences'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '422': {$ref: '#/components/responses/Invalid'}
+  /orders:
+    get:
+      operationId: listOrders
+      summary: Listar, filtrar y buscar pedidos
+      x-minimum-role: read
+      parameters:
+        - {name: status, in: query, schema: {type: array, items: {type: string, maxLength: 64}, maxItems: 20}}
+        - {name: channel, in: query, schema: {type: array, items: {type: string, maxLength: 64}, maxItems: 20}}
+        - {name: from, in: query, schema: {type: string, format: date-time}}
+        - {name: to, in: query, schema: {type: string, format: date-time}}
+        - {$ref: '#/components/parameters/search'}
+        - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 200, default: 50}}
+        - {name: cursor, in: query, schema: {type: string}}
+      responses:
+        '200':
+          description: Correcto
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OrderPage'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '422': {$ref: '#/components/responses/Invalid'}
+  /orders/filters:
+    get:
+      operationId: getOrderFilters
+      summary: Canales y estados para filtrar
+      x-minimum-role: read
+      responses:
+        '200':
+          description: Correcto
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OrderFilters'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+  /orders/{order_id}:
+    parameters:
+      - $ref: '#/components/parameters/order_id'
+    get:
+      operationId: getOrder
+      summary: Detalle, historial y próximos estados
+      x-minimum-role: read
+      responses:
+        '200':
+          description: Correcto
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OrderDetail'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /orders/{order_id}/transitions:
+    parameters:
+      - $ref: '#/components/parameters/order_id'
+    post:
+      operationId: transitionOrder
+      summary: Cambiar el estado
+      x-minimum-role: write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/TransitionRequest'}
+      responses:
+        '200':
+          description: Correcto
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OrderDetail'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Invalid'}
+  /orders/{order_id}/tracking-link:
+    parameters:
+      - $ref: '#/components/parameters/order_id'
+    post:
+      operationId: getTrackingLink
+      summary: Obtener el enlace de seguimiento, y crearlo si no existe
+      x-minimum-role: write
+      responses:
+        '200':
+          description: Correcto
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/TrackingLink'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '410': {$ref: '#/components/responses/Gone'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+    delete:
+      operationId: revokeTrackingLink
+      summary: Anular el enlace; el siguiente pedido emite otro
+      x-minimum-role: write
+      responses:
+        '204':
+          description: Listo
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /customers:
+    get:
+      operationId: listCustomers
+      summary: Listar y buscar compradores
+      x-minimum-role: read
+      parameters:
+        - {$ref: '#/components/parameters/search'}
+        - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 100, default: 50}}
+        - {name: cursor, in: query, schema: {type: string}}
+      responses:
+        '200':
+          description: Correcto
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CustomerPage'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '422': {$ref: '#/components/responses/Invalid'}
+  /customers/{customer_id}:
+    parameters:
+      - $ref: '#/components/parameters/customer_id'
+    get:
+      operationId: getCustomer
+      summary: Comprador con la primera página de sus pedidos
+      x-minimum-role: read
+      responses:
+        '200':
+          description: Correcto
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CustomerDetail'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /notices:
+    get:
+      operationId: listNotices
+      summary: Avisos propios y cantidad sin leer
+      x-minimum-role: write
+      parameters:
+        - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 100, default: 50}}
+        - {name: cursor, in: query, schema: {type: string}}
+      responses:
+        '200':
+          description: Correcto
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/NoticePage'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '422': {$ref: '#/components/responses/Invalid'}
+  /notices/read:
+    post:
+      operationId: markNoticesRead
+      summary: Marcar avisos como leídos
+      x-minimum-role: write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/NoticesRead'}
+      responses:
+        '200':
+          description: Correcto
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/UnreadCount'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '422': {$ref: '#/components/responses/Invalid'}
+  /order-states:
+    get:
+      operationId: getOrderStates
+      summary: Flujo vigente
+      x-minimum-role: read
+      responses:
+        '200':
+          description: Correcto
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/StateFlow'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+    post:
+      operationId: changeOrderStates
+      summary: Guardar una versión nueva del flujo
+      x-minimum-role: admin
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/StateFlowChange'}
+      responses:
+        '201':
+          description: Correcto
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/StateFlow'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Invalid'}
+  /order-states/preview:
+    post:
+      operationId: previewOrderStates
+      summary: Ver cómo quedaría el flujo, sin guardar
+      x-minimum-role: admin
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/StateFlowPreview'}
+      responses:
+        '200':
+          description: Correcto
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/StateFlow'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Invalid'}
+  /users:
+    get:
+      operationId: listUsers
+      summary: Usuarios del comercio, también los revocados
+      x-minimum-role: admin
+      responses:
+        '200':
+          description: Correcto
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/UserList'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+    post:
+      operationId: createUser
+      summary: Agregar o recuperar un usuario
+      x-minimum-role: admin
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/UserCreate'}
+      responses:
+        '201':
+          description: Correcto
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/UserWithPassword'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Invalid'}
+  /users/{user_id}:
+    parameters:
+      - $ref: '#/components/parameters/user_id'
+    patch:
+      operationId: changeUserRole
+      summary: Cambiar el rol
+      x-minimum-role: admin
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/UserRoleChange'}
+      responses:
+        '200':
+          description: Correcto
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/User'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Invalid'}
+    delete:
+      operationId: revokeUser
+      summary: Revocar
+      x-minimum-role: admin
+      responses:
+        '204':
+          description: Listo
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+  /users/{user_id}/temporary-password:
+    parameters:
+      - $ref: '#/components/parameters/user_id'
+    post:
+      operationId: resetUserPassword
+      summary: Generar otra contraseña temporal
+      x-minimum-role: admin
+      responses:
+        '200':
+          description: Correcto
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/UserWithPassword'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /notification-channels:
+    get:
+      operationId: listNotificationChannels
+      summary: Canales de aviso a compradores, sin secretos
+      x-minimum-role: admin
+      responses:
+        '200':
+          description: Correcto
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ChannelList'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+  /notification-channels/{channel}:
+    parameters:
+      - $ref: '#/components/parameters/channel'
+    patch:
+      operationId: setNotificationChannelEnabled
+      summary: Pausar o reanudar
+      x-minimum-role: admin
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ChannelEnabled'}
+      responses:
+        '200':
+          description: Correcto
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Channel'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Invalid'}
+  /notification-channels/{channel}/credentials:
+    parameters:
+      - $ref: '#/components/parameters/channel'
+    put:
+      operationId: saveNotificationCredentials
+      summary: Cargar o reemplazar credenciales
+      x-minimum-role: admin
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/Credentials'}
+      responses:
+        '200':
+          description: Correcto
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Channel'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Invalid'}
+        '502': {$ref: '#/components/responses/ProviderRejected'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+    delete:
+      operationId: deleteNotificationCredentials
+      summary: Eliminar credenciales
+      x-minimum-role: admin
+      responses:
+        '204':
+          description: Listo
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '502': {$ref: '#/components/responses/ProviderRejected'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /notification-channels/{channel}/test-message:
+    parameters:
+      - $ref: '#/components/parameters/channel'
+    post:
+      operationId: testNotificationChannel
+      summary: Enviar una prueba
+      x-minimum-role: admin
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/TestMessage'}
+      responses:
+        '202':
+          description: Correcto
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/TestResult'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Invalid'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /deliveries:
+    get:
+      operationId: listDeliveries
+      summary: Envíos a compradores
+      x-minimum-role: admin
+      parameters:
+        - {name: order_id, in: query, schema: {type: string}}
+        - {name: status, in: query, description: Se puede repetir, schema: {type: array, maxItems: 20, items: {$ref: '#/components/schemas/DeliveryStatus'}}}
+        - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 200, default: 50}}
+        - {name: cursor, in: query, schema: {type: string}}
+      responses:
+        '200':
+          description: Correcto
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DeliveryPage'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '422': {$ref: '#/components/responses/Invalid'}
+components:
+  securitySchemes:
+    cookie: {type: apiKey, in: cookie, name: caucio_panel_session}
+    bearer: {type: http, scheme: bearer}
+  parameters:
+    order_id: {name: order_id, in: path, required: true, schema: {type: string, maxLength: 255}}
+    search:
+      name: X-Search
+      in: header
+      description: >-
+        Texto a buscar, codificado como en una dirección (`encodeURIComponent`). No va en la dirección porque puede ser el
+        nombre, el correo o el teléfono de un comprador, y las direcciones quedan en los registros
+      schema: {type: string, minLength: 2, maxLength: 100}
+    customer_id: {name: customer_id, in: path, required: true, schema: {type: string, format: uuid}}
+    user_id: {name: user_id, in: path, required: true, schema: {type: string, format: uuid}}
+    channel: {name: channel, in: path, required: true, schema: {type: string, enum: [email, sms, telegram]}}
+  responses:
+    Unauthorized:
+      description: INVALID_CREDENTIALS al ingresar o cambiar la contraseña; UNAUTHORIZED sin sesión válida
+      content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+    Forbidden:
+      description: FORBIDDEN, PASSWORD_CHANGE_REQUIRED, INVALID_ORIGIN o TENANT_SUSPENDED
+      content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+    NotFound:
+      description: No existe en este comercio
+      content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+    Conflict:
+      description: >-
+        ORDER_CHANGED, STATE_CATALOG_VERSION_CONFLICT, STATE_KEY_CONFLICT, MAX_USERS_REACHED, USER_ALREADY_EXISTS,
+        STALE_DATA, LAST_ADMIN o el canal no está configurado
+      content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+    Gone:
+      description: El enlace ya no está disponible
+      content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+    Invalid:
+      description: Datos inválidos o INVALID_STATE_TRANSITION
+      content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+    TooMany:
+      description: Límite de intentos por dirección. Lo responde Traefik, sin cuerpo JSON
+    ProviderRejected:
+      description: PROVIDER_REJECTED o CREDENTIALS_REJECTED; el proveedor no aceptó la operación
+      content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+    Unavailable:
+      description: Un servicio necesario no responde o no está configurado
+      content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+  schemas:
+    Error:
+      type: object
+      required: [code, message]
+      properties:
+        code: {type: string}
+        message: {type: string, description: En inglés y para registros. La aplicación muestra el texto de code}
+    Role: {type: string, enum: [admin, write, read]}
+    LoginRequest:
+      type: object
+      additionalProperties: false
+      required: [email, password, client]
+      properties:
+        email: {type: string, maxLength: 255}
+        password: {type: string, maxLength: 128}
+        client: {type: string, enum: [web, android]}
+    Session:
+      type: object
+      required: [me, token]
+      properties:
+        me: {$ref: '#/components/schemas/Me'}
+        token: {type: [string, 'null'], description: Solo con client android. En la web va en la cookie}
+    Me:
+      type: object
+      required: [id, email, role, must_change_password, merchant_name]
+      properties:
+        id: {type: string, format: uuid}
+        email: {type: string}
+        role: {$ref: '#/components/schemas/Role'}
+        must_change_password: {type: boolean}
+        merchant_name: {type: string}
+    PasswordChange:
+      type: object
+      additionalProperties: false
+      required: [current_password, new_password]
+      properties:
+        current_password: {type: string, maxLength: 128}
+        new_password: {type: string, minLength: 12, maxLength: 128}
+    Preferences:
+      type: object
+      additionalProperties: false
+      required: [email_enabled, sound_enabled]
+      properties:
+        email_enabled: {type: boolean}
+        sound_enabled: {type: boolean}
+    State:
+      type: object
+      required: [code, label, kind, is_terminal]
+      properties:
+        code: {type: string}
+        label: {type: string}
+        kind: {type: string, enum: [canonical, custom]}
+        is_terminal: {type: boolean}
+    StateRef:
+      type: object
+      required: [code, label]
+      properties:
+        code: {type: string}
+        label: {type: string}
+    OrderSummary:
+      type: object
+      required: [id, reference, channel, status, customer_name, total, currency, created_at, needs_review]
+      properties:
+        id: {type: string}
+        reference: {type: string}
+        channel: {type: [string, 'null']}
+        status: {$ref: '#/components/schemas/StateRef'}
+        customer_name: {type: [string, 'null']}
+        total: {type: [string, 'null'], description: Decimal como texto, para no perder precisión}
+        currency: {type: [string, 'null']}
+        created_at: {type: string, format: date-time}
+        needs_review: {type: boolean, description: Estado del canal sin reconocer o distinto del actual}
+    OrderPage:
+      type: object
+      required: [items, next_cursor]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/OrderSummary'}}
+        next_cursor: {type: [string, 'null']}
+    OrderFilters:
+      type: object
+      required: [channels, states]
+      properties:
+        channels: {type: array, items: {type: string}}
+        states: {type: array, items: {$ref: '#/components/schemas/StateRef'}}
+    OrderDetail:
+      allOf:
+        - {$ref: '#/components/schemas/OrderSummary'}
+        - type: object
+          required: [items, customer, raw_status, channel_status, status_unknown, channel_created_at, next_states, history]
+          properties:
+            items:
+              type: array
+              items:
+                type: object
+                required: [title, quantity, unit_price, options]
+                properties:
+                  title: {type: string}
+                  quantity: {type: number}
+                  unit_price: {type: [string, 'null']}
+                  options: {type: [object, 'null'], additionalProperties: true}
+            customer:
+              type: [object, 'null']
+              required: [id, name, email, phone, address]
+              properties:
+                id: {type: [string, 'null']}
+                name: {type: [string, 'null']}
+                email: {type: [string, 'null']}
+                phone: {type: [string, 'null']}
+                address: {type: [object, 'null'], additionalProperties: true}
+            raw_status: {type: [string, 'null']}
+            channel_status:
+              oneOf: [{$ref: '#/components/schemas/StateRef'}, {type: 'null'}]
+            status_unknown: {type: boolean}
+            channel_created_at: {type: [string, 'null'], format: date-time}
+            next_states:
+              type: array
+              description: Vacío para read o con el pedido cerrado
+              items: {$ref: '#/components/schemas/StateRef'}
+            history:
+              type: array
+              items:
+                type: object
+                required: [from, to, author, source, occurred_at]
+                properties:
+                  from:
+                    oneOf: [{$ref: '#/components/schemas/StateRef'}, {type: 'null'}]
+                  to: {$ref: '#/components/schemas/StateRef'}
+                  author: {type: [string, 'null'], description: Correo de la persona. Nulo si fue el canal}
+                  source: {type: string}
+                  occurred_at: {type: string, format: date-time}
+    TransitionRequest:
+      type: object
+      additionalProperties: false
+      required: [from_status, to_status, idempotency_key]
+      properties:
+        from_status: {type: string, maxLength: 64, description: El estado que la persona estaba viendo}
+        to_status: {type: string, maxLength: 64}
+        idempotency_key: {type: string, format: uuid}
+    TrackingLink:
+      type: object
+      required: [url, expires_at]
+      properties:
+        url: {type: string, format: uri}
+        expires_at: {type: [string, 'null'], format: date-time}
+    Customer:
+      type: object
+      required: [id, name, email, phone, channel, order_count, last_order_at]
+      properties:
+        id: {type: string, format: uuid}
+        name: {type: [string, 'null']}
+        email: {type: [string, 'null']}
+        phone: {type: [string, 'null']}
+        channel: {type: [string, 'null']}
+        order_count: {type: integer}
+        last_order_at: {type: string, format: date-time}
+    CustomerPage:
+      type: object
+      required: [items, next_cursor]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/Customer'}}
+        next_cursor: {type: [string, 'null']}
+    CustomerDetail:
+      allOf:
+        - {$ref: '#/components/schemas/Customer'}
+        - type: object
+          required: [orders]
+          properties:
+            orders: {type: array, maxItems: 50, items: {$ref: '#/components/schemas/OrderSummary'}}
+    Notice:
+      type: object
+      required: [id, type, order_id, order_reference, channel, reason, count, occurred_at, read]
+      properties:
+        id: {type: string, format: uuid}
+        type: {type: string, enum: [order.created, order.cancelled, ingestion.failed]}
+        order_id: {type: [string, 'null']}
+        order_reference: {type: [string, 'null']}
+        channel: {type: [string, 'null']}
+        reason: {type: [string, 'null'], description: Código. La aplicación tiene su texto}
+        count: {type: [integer, 'null']}
+        occurred_at: {type: string, format: date-time}
+        read: {type: boolean}
+    NoticePage:
+      type: object
+      required: [items, next_cursor, unread]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/Notice'}}
+        next_cursor: {type: [string, 'null']}
+        unread: {type: integer}
+    NoticesRead:
+      description: Los indicados, o todos hasta el que la persona llegó a ver
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required: [ids]
+          properties:
+            ids: {type: array, minItems: 1, maxItems: 100, items: {type: string, format: uuid}}
+        - type: object
+          additionalProperties: false
+          required: [up_to]
+          properties:
+            up_to: {type: string, format: uuid}
+    UnreadCount:
+      type: object
+      required: [unread]
+      properties:
+        unread: {type: integer}
+    StateFlow:
+      type: object
+      required: [version, states]
+      properties:
+        version: {type: integer, description: En la vista previa es la versión de partida}
+        states: {type: array, items: {$ref: '#/components/schemas/FlowState'}}
+    FlowState:
+      allOf:
+        - $ref: '#/components/schemas/State'
+        - type: object
+          required: [replaces]
+          properties:
+            replaces: {type: [string, 'null'], description: Nombre del estado original en cuyo lugar está}
+    StateChange:
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required: [action, label, after]
+          properties:
+            action: {const: add}
+            label: {type: string, minLength: 1, maxLength: 128}
+            after: {type: string, maxLength: 64}
+        - type: object
+          additionalProperties: false
+          required: [action, label, replaces]
+          properties:
+            action: {const: replace}
+            label: {type: string, minLength: 1, maxLength: 128}
+            replaces: {type: string, maxLength: 64}
+        - type: object
+          additionalProperties: false
+          required: [action, code]
+          properties:
+            action: {const: remove}
+            code: {type: string, maxLength: 64, description: Solo un estado propio}
+    StateFlowPreview:
+      type: object
+      additionalProperties: false
+      required: [base_version, change]
+      properties:
+        base_version: {type: integer}
+        change: {$ref: '#/components/schemas/StateChange'}
+    StateFlowChange:
+      type: object
+      additionalProperties: false
+      required: [base_version, change, request_id]
+      properties:
+        base_version: {type: integer}
+        change: {$ref: '#/components/schemas/StateChange'}
+        request_id: {type: string, format: uuid}
+    User:
+      type: object
+      required: [id, email, role, status, password_expires_at, created_at, revoked_at]
+      properties:
+        id: {type: string, format: uuid}
+        email: {type: string}
+        role: {$ref: '#/components/schemas/Role'}
+        status: {type: string, enum: [pending, active, revoked]}
+        password_expires_at: {type: [string, 'null'], format: date-time}
+        created_at: {type: string, format: date-time}
+        revoked_at: {type: [string, 'null'], format: date-time}
+    UserList:
+      type: object
+      required: [items, limit]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/User'}}
+        limit: {type: integer}
+    UserCreate:
+      type: object
+      additionalProperties: false
+      required: [email, role]
+      properties:
+        email: {type: string, maxLength: 255}
+        role: {$ref: '#/components/schemas/Role'}
+    UserRoleChange:
+      type: object
+      additionalProperties: false
+      required: [role, expected_role]
+      properties:
+        role: {$ref: '#/components/schemas/Role'}
+        expected_role: {$ref: '#/components/schemas/Role'}
+    UserWithPassword:
+      type: object
+      required: [user, temporary_password]
+      properties:
+        user: {$ref: '#/components/schemas/User'}
+        temporary_password: {type: string, description: No se puede volver a consultar}
+    Channel: {$ref: '../../004-order-notifications/contracts/medusa-notifications.openapi.yaml#/components/schemas/Channel'}
+    ChannelList:
+      type: object
+      required: [items]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/Channel'}}
+    ChannelEnabled:
+      type: object
+      additionalProperties: false
+      required: [is_enabled]
+      properties:
+        is_enabled: {type: boolean}
+    Credentials:
+      $ref: '../../004-order-notifications/contracts/medusa-notifications.openapi.yaml#/paths/~1channels~1{channel}~1credentials/put/requestBody/content/application~1json/schema'
+    TestMessage:
+      type: object
+      additionalProperties: false
+      required: [destination]
+      properties:
+        destination: {type: string, maxLength: 255}
+    TestResult:
+      type: object
+      required: [delivery_id, status]
+      properties:
+        delivery_id: {type: string, format: uuid}
+        status: {$ref: '#/components/schemas/DeliveryStatus'}
+        reason: {type: [string, 'null']}
+    DeliveryStatus: {$ref: '../../004-order-notifications/contracts/medusa-notifications.openapi.yaml#/components/schemas/DeliveryStatus'}
+    BuyerDelivery:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - event_type
+        - order_id
+        - order_reference
+        - destination_masked
+        - channel
+        - status
+        - attempts
+        - reason
+        - occurred_at
+        - updated_at
+      properties:
+        id: {type: string, format: uuid}
+        event_type: {type: string}
+        order_id: {type: [string, 'null']}
+        order_reference: {type: [string, 'null'], description: Número que conoce el comercio}
+        destination_masked: {type: [string, 'null']}
+        channel: {type: string, enum: [in_app, email, sms, telegram, none]}
+        status: {$ref: '#/components/schemas/DeliveryStatus'}
+        attempts: {type: integer}
+        reason: {type: [string, 'null']}
+        occurred_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+    DeliveryPage:
+      type: object
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items: {$ref: '#/components/schemas/BuyerDelivery'}
+        next_cursor: {type: [string, 'null']}

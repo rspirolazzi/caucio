@@ -74,6 +74,7 @@ class FakeState:
     secrets: dict[str, tuple[str, int]] = field(default_factory=dict)
     traefik_routes: dict[str, dict[str, Any]] = field(default_factory=dict)
     tracking_routes: dict[str, str] = field(default_factory=dict)
+    user_panel_routes: dict[str, str] = field(default_factory=dict)
     novu_triggers: dict[str, NovuTrigger] = field(default_factory=dict)
     novu_outcomes: dict[str, NovuOutcome] = field(default_factory=dict)
     novu_online: set[str] = field(default_factory=set)
@@ -1088,6 +1089,14 @@ class FakeTraefik:
     async def delete_tracking_route(self, tenant_slug: str) -> None:
         await _maybe_fail(self.state, self.failure_step, "tracking_delete")
         self.state.tracking_routes.pop(tenant_slug, None)
+
+    async def upsert_user_panel_route(self, *, tenant_slug: str, upstream_url: str) -> None:
+        await _maybe_fail(self.state, self.failure_step, "user_panel_route")
+        self.state.user_panel_routes[tenant_slug] = upstream_url
+
+    async def delete_user_panel_route(self, tenant_slug: str) -> None:
+        await _maybe_fail(self.state, self.failure_step, "user_panel_delete")
+        self.state.user_panel_routes.pop(tenant_slug, None)
 
 
 class FakeNovu:

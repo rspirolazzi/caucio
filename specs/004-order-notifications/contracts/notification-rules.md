@@ -50,7 +50,9 @@ vinculación se borra y rige el paso 3 hasta que el consumidor vincule otra vez.
 
 ## Resolución para el comerciante
 
-Solo usuarios `admin` y `write`: siempre `in_app`, y además `email` si el usuario lo activó. El rol se
+Solo usuarios `admin` y `write`: siempre `in_app`, y además `email` si el usuario lo activó. El `in_app` se
+guarda junto con el hecho, no pasa por Novu y lo muestra el Panel Usuario (SPEC-006). Por el gateway sale
+solo el `email`. El rol se
 comprueba antes de cada intento; si lo perdió, el envío queda `failed` / `RECIPIENT_REVOKED`. El gateway usa `platform-email`, nunca una
 integración del tenant.
 

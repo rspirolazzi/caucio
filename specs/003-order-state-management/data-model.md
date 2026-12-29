@@ -241,13 +241,15 @@ CREATED -> IN_PREPARATION -> LISTO -> IN_TRANSIT -> DELIVERED
 
 ### Alta de pedido desde ingesta
 
-1. Si el evento trae un estado canónico distinto de `CREATED`, valida la arista
-   `CREATED -> to_status` en la versión activa **antes** de crear el pedido.
-2. Si la arista no existe, no crea el pedido y devuelve `INVALID_STATE_TRANSITION` (422).
+Reglas vigentes: [Evento del canal](../007-user-panel/contracts/orders.md#evento-del-canal), de SPEC-006.
+
+1. Si el evento trae un estado canónico distinto de `CREATED`, comprueba que exista en la versión
+   activa, o que tenga un reemplazo, **antes** de crear el pedido.
+2. Si no existe, no crea el pedido y devuelve `INVALID_STATE_TRANSITION` (422).
 3. Si es válida, crea el pedido con `canonical_status = CREATED` y
    `state_catalog_version = versión activa`.
 4. Inserta la fila inicial de historial (`null -> CREATED`).
-5. Si había un estado objetivo válido, inserta la segunda fila de historial y actualiza el estado.
+5. Si había un estado objetivo, inserta la segunda fila de historial y actualiza el estado.
 6. Si `mapping_missing` es verdadero, no aplica transición; crea/actualiza la alerta y conserva
    `CREATED` o el último estado válido.
 7. La transición y el historial se confirman juntos; un fallo posterior a la creación del Order
@@ -258,8 +260,9 @@ CREATED -> IN_PREPARATION -> LISTO -> IN_TRANSIT -> DELIVERED
 1. Carga el pedido y su `state_catalog_version` con bloqueo de fila.
 2. Si `status` es nulo o igual a `canonical_status`, no crea transición.
 3. Si `mapping_missing` es verdadero, no cambia el estado y registra la alerta.
-4. Si hay un estado objetivo distinto, valida la arista en la versión fijada.
-5. `422 INVALID_STATE_TRANSITION` si no existe; no cambia el pedido ni el historial.
+4. `422 INVALID_STATE_TRANSITION` si el estado no existe en la versión fijada; no cambia nada.
+5. Si está más adelante o es un cierre, y el pedido sigue abierto, avanza aunque saltee pasos. Si no,
+   conserva el estado y guarda el informado en `channel_status`.
 6. Aplica la transición y el historial en la misma transacción.
 
 ### Transición manual de usuario

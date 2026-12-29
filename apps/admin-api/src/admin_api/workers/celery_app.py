@@ -92,3 +92,16 @@ def publish_admin_panel(**_: Any) -> None:
         )
     except OSError:
         logger.exception("admin_panel_route_not_written")
+
+
+@worker_ready.connect
+def publish_user_panel(**_: Any) -> None:
+    """Only the application. The route of each tenant is written with the tenant."""
+    if not settings.user_panel_host or not settings.traefik_dynamic_dir:
+        return
+    try:
+        build_route_writer(settings).write_user_panel_route(
+            app_url=settings.user_panel_internal_url
+        )
+    except OSError:
+        logger.exception("user_panel_route_not_written")

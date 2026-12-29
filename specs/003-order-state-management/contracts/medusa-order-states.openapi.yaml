@@ -291,7 +291,7 @@ components:
           type: string
     StateChange:
       type: object
-      required: [code, label, action]
+      required: [code, action]
       properties:
         code:
           type: string
@@ -300,9 +300,10 @@ components:
           type: string
           minLength: 1
           maxLength: 128
+          description: Obligatorio salvo con action=remove.
         action:
           type: string
-          enum: [add, replace]
+          enum: [add, replace, remove]
         after:
           type: string
           nullable: true

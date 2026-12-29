@@ -126,8 +126,9 @@ async def _secret_value(
 
 def _container_labels(ctx: ProvisioningContext) -> dict[str, str]:
     router = f"tenant-{ctx.slug}"
-    # The tracking API has its own route, with limits. Medusa ignores the case of a path.
-    private = "PathRegexp(`(?i)^/(internal|public)(/|$)`)"
+    # Tracking and the user panel have their own routes, with limits. Medusa ignores the case
+    # of a path.
+    private = "PathRegexp(`(?i)^/(internal|public|panel)(/|$)`)"
     host = f"{ctx.slug}.{ctx.platform_domain}"
     return {
         "traefik.enable": "true",
@@ -632,6 +633,7 @@ async def build_medusa_spec(
             "TENANT_ID": str(ctx.tenant_id),
             "TENANT_SLUG": ctx.slug,
             "TRACKING_BASE_URL": settings.tracking_public_base_url,
+            "USER_PANEL_BASE_URL": settings.user_panel_origin,
         },
         secret_environment={
             "DATABASE_PASSWORD": _secret_ref(db_password),
@@ -797,9 +799,9 @@ async def _step_notifications_setup(
         external_id=str(tenant.id),
     )
     await stack.traefik.upsert_tracking_page_route()
-    await stack.traefik.upsert_tracking_route(
-        tenant_slug=tenant.slug, upstream_url=medusa_internal_url(tenant.slug)
-    )
+    upstream_url = medusa_internal_url(tenant.slug)
+    await stack.traefik.upsert_tracking_route(tenant_slug=tenant.slug, upstream_url=upstream_url)
+    await stack.traefik.upsert_user_panel_route(tenant_slug=tenant.slug, upstream_url=upstream_url)
 
 
 async def _step_health_check(

@@ -368,8 +368,8 @@ Resuelta en SPEC-004 y SPEC-008: con el tenant suspendido no sale ningún aviso.
 
 **Prioridad:** P0
 **Dependencias:** SPEC-001 (provisioning), SPEC-008 (licencias)
-**Estado:** Implementada en `specs/006-admin-panel`. La pantalla para que el comerciante cambie su contraseña llega
-con SPEC-006.
+**Estado:** Implementada en `specs/006-admin-panel`. La pantalla para que el comerciante cambie su contraseña es
+la de SPEC-006.
 
 ### Contexto
 Panel interno del operador para gestionar tenants, fuentes, workflows,
@@ -446,6 +446,7 @@ Resuelta en SPEC-008: la suspensión manual exige un motivo, que queda en la aud
 
 **Prioridad:** P0
 **Dependencias:** SPEC-003 (estados), SPEC-004 (notificaciones)
+**Estado:** Implementada en `specs/007-user-panel`, para web y Android. iOS queda sin validar.
 
 ### Contexto
 App Expo para el cliente comerciante. Ve pedidos, clientes, detalle, estados;
@@ -520,15 +521,10 @@ Como usuario, quiero elegir recibir notificaciones por Expo y/o email.
 - Reportes avanzados más allá de los 5 definidos (SPEC-009).
 
 ### Preguntas abiertas
-- `[NEEDS CLARIFICATION]` ¿La app Expo usa el mismo backend Medusa del tenant
-  o hay una API BFF (Backend For Frontend) en FastAPI que agrega datos de
-  Convoy/n8n?
-- `[NEEDS CLARIFICATION]` ¿El login es por email/password, magic link o SSO
-  con el proveedor de identidad del comerciante?
-- `[NEEDS CLARIFICATION]` ¿La app debe funcionar offline (cache local de
-  pedidos) o siempre requiere conexión?
-- `[NEEDS CLARIFICATION]` ¿Las notificaciones in-app usan WebSocket directo
-  contra Medusa o pasan por Novu?
+Resueltas en [`specs/007-user-panel/spec.md`](specs/007-user-panel/spec.md): primera entrega en web y Android; ingreso
+con comercio, correo y contraseña, y contraseña temporal en lugar de invitación por correo (reemplaza AC-006.10); sin
+conexión solo se conserva lo que está en pantalla; los avisos dentro de la aplicación salen de una lista propia y no de
+Novu. La aplicación llega al Medusa de cada comercio por `/api/{comercio}/` de su propio dominio.
 
 ---
 
@@ -778,10 +774,6 @@ en tiempo real cuando el dato lo permite.
 | SPEC-004 | ¿Novu por API o SDK? | Integración |
 | SPEC-004 | ¿Credenciales en Novu o en gestor propio? | Seguridad |
 | SPEC-004 | ¿Cuenta del consumidor final o link mágico? | UX |
-| SPEC-006 | ¿API BFF en FastAPI o Medusa directo? | Arquitectura frontend |
-| SPEC-006 | ¿Método de login? | Autenticación |
-| SPEC-006 | ¿Funciona offline? | UX |
-| SPEC-006 | ¿Notificaciones in-app por WebSocket o Novu? | Arquitectura |
 | SPEC-007 | ¿Canales prioritarios para el primer cliente? | Roadmap |
 | SPEC-007 | ¿Fixtures en repo o mock server? | Testing |
 | SPEC-007 | ¿Límites de tasa conocidos? | Rate limiting |

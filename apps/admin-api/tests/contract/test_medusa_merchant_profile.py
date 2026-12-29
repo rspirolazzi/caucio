@@ -102,8 +102,10 @@ async def test_the_notices_and_the_tracking_page_use_it(postgres_container) -> N
             await tenant.order("o1", email="ana@example.com")
             await tenant.order("o2", email="ana@example.com")
             await connection.execute(
-                "INSERT INTO panel_user (email, role, password_hash, must_change_password)"
-                " VALUES ('owner@example.com', 'admin', 'x', false)"
+                "WITH person AS (INSERT INTO panel_user (email, role, password_hash, must_change_password)"
+                " VALUES ('owner@example.com', 'admin', 'x', false) RETURNING id)"
+                " INSERT INTO panel_user_notification_preference (panel_user_id, email_enabled)"
+                " SELECT id, true FROM person"
             )
             tracking = tenant.run("""
 const { setMerchantName } = await load("lib/merchant-profile.ts");

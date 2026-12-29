@@ -78,4 +78,24 @@ console.log(JSON.stringify({{
     assert result["errors"]["chain"] == "STATE_REPLACEMENT_NOT_ALLOWED"
 
 
-
+def test_a_custom_state_can_be_removed_and_an_original_cannot() -> None:
+    result = _run(f"""
+const {{ applyChanges }} = await import({json.dumps(CATALOG.as_uri())});
+const base = ["CREATED", "IN_PREPARATION", "READY", "IN_TRANSIT", "DELIVERED", "CANCELLED", "FAILED"]
+  .map((code, index) => ({{ code, label_key: `order.status.${{code.toLowerCase()}}`, label: null,
+    kind: "canonical", is_terminal: index > 3, sort_order: index + 1, replaces_code: null }}));
+const remove = (code) => ({{ action: "remove", code }});
+const added = applyChanges(base, [{{ code: "CUSTOM_1", label: "Control", action: "add", after: "READY" }}]);
+const same = (rows) => JSON.stringify(rows) === JSON.stringify(base);
+const restored = ["IN_PREPARATION", "DELIVERED"].map((original) => {{
+  const replaced = applyChanges(base, [{{ code: "CUSTOM_1", label: "X", action: "replace", replaces_code: original }}]);
+  return !same(replaced) && same(applyChanges(replaced, [remove("CUSTOM_1")]));
+}});
+const errors = [base, added].flatMap((rows) => [...base.map(({{ code }}) => code), "OTHER"].map((code) => {{
+  try {{ applyChanges(rows, [remove(code)]); return null; }} catch (error) {{ return error.code; }}
+}}));
+console.log(JSON.stringify({{ removed: same(applyChanges(added, [remove("CUSTOM_1")])), untouched: added.length === 8, restored, errors }}));
+""")
+    assert result["removed"] and result["untouched"]
+    assert result["restored"] == [True, True]
+    assert result["errors"] == ["INVALID_STATE_CATALOG"] * 16

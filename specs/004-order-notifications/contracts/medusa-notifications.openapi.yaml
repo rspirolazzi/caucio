@@ -315,33 +315,6 @@ paths:
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Error"}
-  /me/inbox-session:
-    post:
-      operationId: createMyInboxSession
-      summary: Abrir la bandeja del usuario del panel (admin y write)
-      parameters:
-        - {name: X-Actor-Id, in: header, required: true, schema: {type: string, maxLength: 255}}
-      responses:
-        "201":
-          description: Sesión de corta vida
-          content:
-            application/json:
-              schema: {$ref: "./gateway.openapi.yaml#/components/schemas/InboxSession"}
-        "401":
-          description: Token ausente o inválido
-          content:
-            application/json:
-              schema: {$ref: "#/components/schemas/Error"}
-        "403":
-          description: El rol no permite la operación
-          content:
-            application/json:
-              schema: {$ref: "#/components/schemas/Error"}
-        "503":
-          description: Servicio no disponible
-          content:
-            application/json:
-              schema: {$ref: "#/components/schemas/Error"}
   /orders/{order_id}/tracking-link:
     parameters:
       - {name: order_id, in: path, required: true, schema: {type: string}}

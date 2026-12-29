@@ -116,6 +116,9 @@ con Keygate.
 - Si la licencia ya no existe en Keygate, el paso `keygate_license` falla con
   `KEYGATE_LICENSE_NOT_FOUND`.
 
+En el [Panel Usuario](user-panel.md), quien tiene una sesión abierta ve el aviso de suspensión con `SUPPORT_CONTACT`, y vuelve
+solo a su pantalla cuando se reactiva. Quien intenta entrar solo se entera si su contraseña es correcta.
+
 ## Reactivar un comercio
 
 `POST /admin/tenants/{tenant_id}/reactivate`, con `{"reason": "..."}` opcional. Responde y se consulta

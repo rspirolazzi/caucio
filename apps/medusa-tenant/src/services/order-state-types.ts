@@ -38,13 +38,21 @@ export interface CatalogVersionList {
   items: CatalogVersionSummary[]
 }
 
-export interface StateChange {
+export interface CustomStateChange {
   code: string
   label: string
   action: "add" | "replace"
   after?: string | null
   replaces_code?: string | null
 }
+
+/** Only for a custom state. Without a replacement, the original comes back to its place. */
+export interface StateRemoval {
+  code: string
+  action: "remove"
+}
+
+export type StateChange = CustomStateChange | StateRemoval
 
 export interface CreateCatalogVersionRequest {
   client_request_id: string

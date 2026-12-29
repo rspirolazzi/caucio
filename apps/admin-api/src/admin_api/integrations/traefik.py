@@ -12,7 +12,7 @@ from admin_api.core.config import Settings
 
 
 class TraefikRouteWriter:
-    """Maintain the Traefik file-provider routes: webhooks, order tracking and admin panel."""
+    """Maintain the Traefik file-provider routes: webhooks, order tracking and the panels."""
 
     def __init__(
         self,
@@ -22,12 +22,14 @@ class TraefikRouteWriter:
         convoy_internal_url: str,
         tracking_host: str = "",
         tracking_page_url: str = "",
+        user_panel_host: str = "",
     ) -> None:
         self.dynamic_dir = Path(dynamic_dir)
         self.webhooks_host = webhooks_host
         self.convoy_internal_url = convoy_internal_url.rstrip("/")
         self.tracking_host = tracking_host
         self.tracking_page_url = tracking_page_url.rstrip("/")
+        self.user_panel_host = user_panel_host
 
     def _path(self, route_name: str) -> Path:
         return self.dynamic_dir / f"{route_name}.yaml"
@@ -195,6 +197,81 @@ class TraefikRouteWriter:
     async def delete_tracking_route(self, tenant_slug: str) -> None:
         await self.delete_route(f"tracking-{tenant_slug}")
 
+    def write_user_panel_route(self, *, app_url: str) -> None:
+        """Publish the application, which also answers for the tenants that do not exist."""
+        if not self.user_panel_host:
+            return
+        host = f"Host(`{self.user_panel_host}`)"
+        service = {"entryPoints": ["web"], "service": "user-panel"}
+        # A slug has no underscores, so these names never match the ones of a tenant.
+        self._write(
+            "user-panel",
+            {
+                "http": {
+                    "routers": {
+                        "user-panel_unknown": {
+                            "rule": f"{host} && PathPrefix(`/api/`)",
+                            "priority": 200,
+                            "middlewares": ["user-panel_unknown-limit"],
+                            **service,
+                        },
+                        "user-panel": {"rule": host, "priority": 100, **service},
+                    },
+                    "middlewares": {
+                        "user-panel_unknown-limit": {
+                            "rateLimit": {"average": 10, "period": "1m", "burst": 10}
+                        }
+                    },
+                    "services": {"user-panel": {"loadBalancer": {"servers": [{"url": app_url}]}}},
+                }
+            },
+        )
+
+    async def upsert_user_panel_route(self, *, tenant_slug: str, upstream_url: str) -> None:
+        """Publish /panel of the tenant's Medusa, and nothing else of it."""
+        if not self.user_panel_host:
+            return
+        name = f"user-panel-{tenant_slug}"
+        base = f"/api/{tenant_slug}"
+        # Traefik does not resolve `..` nor `//`: only segments that start with a letter or a
+        # number match. Medusa ignores the case and a final slash, so the limits do too.
+        segment = "[A-Za-z0-9][A-Za-z0-9_.:-]*"
+        paths = {
+            "login": (400, 10, f"^{base}/(?i:session)/?$", "POST"),
+            "password": (400, 10, f"^{base}/(?i:me/password)/?$", "PUT"),
+            "api": (300, 600, f"^{base}(/{segment})+/?$", None),
+        }
+        routers: dict[str, Any] = {}
+        middlewares: dict[str, Any] = {
+            f"{name}_strip": {"stripPrefix": {"prefixes": [base]}},
+            f"{name}_add": {"addPrefix": {"prefix": "/panel"}},
+        }
+        for part, (priority, limit, path, method) in paths.items():
+            rule = f"Host(`{self.user_panel_host}`) && PathRegexp(`{path}`)"
+            routers[f"{name}_{part}"] = {
+                "rule": f"{rule} && Method(`{method}`)" if method else rule,
+                "priority": priority,
+                "entryPoints": ["web"],
+                "middlewares": [f"{name}_{part}-limit", f"{name}_strip", f"{name}_add"],
+                "service": name,
+            }
+            middlewares[f"{name}_{part}-limit"] = {
+                "rateLimit": {"average": limit, "period": "1m", "burst": max(limit // 6, 10)}
+            }
+        self._write(
+            name,
+            {
+                "http": {
+                    "routers": routers,
+                    "middlewares": middlewares,
+                    "services": {name: {"loadBalancer": {"servers": [{"url": upstream_url}]}}},
+                }
+            },
+        )
+
+    async def delete_user_panel_route(self, tenant_slug: str) -> None:
+        await self.delete_route(f"user-panel-{tenant_slug}")
+
 
 def build_route_writer(settings: Settings) -> TraefikRouteWriter:
     return TraefikRouteWriter(
@@ -203,4 +280,5 @@ def build_route_writer(settings: Settings) -> TraefikRouteWriter:
         convoy_internal_url=settings.convoy_internal_url,
         tracking_host=settings.tracking_host,
         tracking_page_url=settings.tracking_page_internal_url,
+        user_panel_host=settings.user_panel_host,
     )

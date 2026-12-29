@@ -44,6 +44,17 @@ Medusa y el motor de ingestión. Los endpoints concretos están en
   nueva.
 - No se reemplazan `CREATED`, `CANCELLED` ni `FAILED`.
 - No se permiten reemplazos encadenados de custom a custom.
+- **Quitar** (`remove`): saca un estado custom. Si era un reemplazo, el canónico vuelve a su lugar. Los
+  canónicos no se quitan.
+
+### Cambios desde el Panel Usuario
+
+- Cada versión cambia un solo estado y queda con el `id` de quien lo hizo en `created_by`.
+- La persona escribe solo el nombre. La clave la genera Medusa: `CUSTOM_1`, `CUSTOM_2`…, sin reutilizar
+  números de ninguna versión, porque los pedidos anteriores conservan sus estados.
+- La vista previa usa la misma función que guarda, y no guarda nada.
+- Un nombre que ya usa otro estado del flujo se rechaza con `STATE_KEY_CONFLICT`, sin distinguir
+  mayúsculas.
 
 ## Aristas
 
@@ -69,6 +80,8 @@ con cierres `CANCELLED` y `FAILED` desde los estados no terminales.
 
 - `from_status` es el estado actual del pedido y `to_status` el estado deseados.
 - La arista se busca en la versión fijada al pedido; no en la versión activa.
+- Estas reglas valen para las personas. Lo que informa un canal de venta sigue
+  [Evento del canal](../../007-user-panel/contracts/orders.md#evento-del-canal), de SPEC-006.
 - `from_status == to_status` es un no-op idempotente: no se agrega historial.
 - Una arista inexistente devuelve `422 INVALID_STATE_TRANSITION`, no modifica el pedido y no agrega
   historial.
@@ -80,8 +93,8 @@ con cierres `CANCELLED` y `FAILED` desde los estados no terminales.
 
 - Un pedido nuevo se crea con `CREATED` y su versión de catálogo activa.
 - Se registra la entrada de creación (`from_status = null`, `to_status = CREATED`).
-- Si el evento trae otro estado canónico, se valida la transición `CREATED -> to_status` antes de
-  crear el pedido. Si no es válida, no se crea el pedido y se responde
+- Si el evento trae otro estado canónico, el pedido avanza hasta él con una sola entrada, aunque
+  saltee pasos. Si no existe en la versión, no se crea el pedido y se responde
   `INVALID_STATE_TRANSITION`.
 - Si `mapping_missing` es verdadero, el pedido conserva el último estado válido, se actualiza la
   alerta de mapeo y no se agrega una transición de estado.
@@ -108,10 +121,10 @@ con cierres `CANCELLED` y `FAILED` desde los estados no terminales.
 
 | Código | HTTP | Cuándo |
 |---|---|---|
-| `INVALID_STATE_TRANSITION` | 422 | La arista `from -> to` no existe en la versión del pedido |
+| `INVALID_STATE_TRANSITION` | 422 | La arista `from -> to` no existe en la versión del pedido, o un canal informa un estado que no existe en ella |
 | `INVALID_STATE_CATALOG` | 422 | La versión base no existe o el catálogo solicitado es inválido |
 | `STATE_REPLACEMENT_NOT_ALLOWED` | 422 | Se intenta reemplazar `CREATED`, `CANCELLED` o `FAILED`, o un reemplazo encadenado |
-| `STATE_KEY_CONFLICT` | 409 | Clave duplicada o colisión en la versión |
+| `STATE_KEY_CONFLICT` | 409 | Clave duplicada o colisión en la versión. En el Panel Usuario, también nombre repetido |
 | `STATE_CATALOG_VERSION_CONFLICT` | 409 | `base_version` no es la versión activa esperada |
 | `STATE_NOT_FOUND` | 404 | Versión o estado inexistente |
 | `FORBIDDEN` | 403 | El rol del actor no puede iniciar la transición |

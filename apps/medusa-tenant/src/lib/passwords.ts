@@ -1,4 +1,4 @@
-import { randomBytes, scrypt, timingSafeEqual } from "node:crypto"
+import { randomBytes, randomInt, scrypt, timingSafeEqual } from "node:crypto"
 
 // Each hash takes 32 MB, so that several at once fit in the memory of the container.
 const N = 2 ** 15
@@ -9,12 +9,37 @@ const KEY_LENGTH = 32
 const MIN_LENGTH = 12
 const MAX_LENGTH = 128
 
+// Without the characters that look alike: a person copies these passwords.
+const TEMPORARY_ALPHABET = "abcdefghjkmnpqrstuvwxyzACDEFGHJKLMNPQRTUVWXYZ234679"
+const TEMPORARY_LENGTH = 16
+
+const MAX_SIMULTANEOUS = 2
+let running = 0
+const waiting: (() => void)[] = []
+
+/** The others wait, or a few logins at once would use all the memory of the container. */
+async function inTurn<T>(task: () => Promise<T>): Promise<T> {
+  if (running < MAX_SIMULTANEOUS) running += 1
+  else await new Promise<void>((resolve) => waiting.push(resolve))
+  try {
+    return await task()
+  } finally {
+    // The turn goes straight to the next one, so nobody else can take it in between.
+    const next = waiting.shift()
+    if (next) next()
+    else running -= 1
+  }
+}
+
 function derive(password: string, salt: Buffer, n: number, r: number, p: number): Promise<Buffer> {
-  return new Promise((resolve, reject) => {
-    scrypt(password, salt, KEY_LENGTH, { N: n, r, p, maxmem: 2 ** 26 }, (error, key) =>
-      error ? reject(error) : resolve(key)
-    )
-  })
+  return inTurn(
+    () =>
+      new Promise((resolve, reject) => {
+        scrypt(password, salt, KEY_LENGTH, { N: n, r, p, maxmem: 2 ** 26 }, (error, key) =>
+          error ? reject(error) : resolve(key)
+        )
+      })
+  )
 }
 
 const encode = (salt: Buffer, key: Buffer) =>
@@ -38,4 +63,11 @@ export async function verifyPassword(password: string, stored: string): Promise<
 
 export function isAcceptablePassword(value: unknown): value is string {
   return typeof value === "string" && value.length >= MIN_LENGTH && value.length <= MAX_LENGTH
+}
+
+export function generateTemporaryPassword(): string {
+  return Array.from(
+    { length: TEMPORARY_LENGTH },
+    () => TEMPORARY_ALPHABET[randomInt(TEMPORARY_ALPHABET.length)]
+  ).join("")
 }

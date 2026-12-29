@@ -5,7 +5,8 @@ Monorepo de la plataforma. La implementación actual cubre el **control plane de
 las **notificaciones** (SPEC-004), cuya bandeja en la aplicación espera Novu 3.22.0, y las **licencias y
 suspensión** de comercios (SPEC-008). El **Panel Admin** (SPEC-005) permite a los operadores dar de alta
 comercios, consultarlos, suspenderlos, cambiarles el plan, y manejar sus canales y usuarios; también revisar la
-entrada de pedidos y la actividad. El Panel Usuario (SPEC-006) no está implementado.
+entrada de pedidos y la actividad. El **Panel Usuario** (SPEC-006) es la aplicación web y de Android con la que cada
+comercio sigue sus pedidos, cambia su estado y administra su equipo, sus avisos y sus estados.
 
 ## Componentes
 
@@ -14,10 +15,11 @@ entrada de pedidos y la actividad. El Panel Usuario (SPEC-006) no está implemen
 - [`apps/medusa-tenant`](apps/medusa-tenant/README.md): imagen Medusa 2.x por tenant, migración de
   estados canónicos, ingesta interna de pedidos y endpoints internos de usuario/alertas.
 - [`apps/admin-panel`](apps/admin-panel/README.md): interfaz Next.js del Panel Admin.
+- [`apps/user-panel`](apps/user-panel/README.md): aplicación Expo del Panel Usuario, para web y Android.
 - `apps/tracking-page`: página pública donde el consumidor sigue su pedido y elige sus avisos.
 - [`automation/novu`](automation/novu): bootstrap de workflows y prueba previa de Novu.
 - [`infra/compose`](infra/compose/docker-compose.yml): PostgreSQL de plataforma y de tenants, Redis,
-  API y dos workers; el perfil `integrations` agrega Convoy, n8n, Novu, Keygate, Traefik, el Panel Admin, la página de seguimiento y sus bases. `admin-worker` es el
+  API y dos workers; el perfil `integrations` agrega Convoy, n8n, Novu, Keygate, Traefik, los dos paneles, la página de seguimiento y sus bases. `admin-worker` es el
   único servicio con socket de Docker.
 - [`automation/n8n/templates`](automation/n8n/templates): registro versionado de plantillas de
   workflows por canal, con el pipeline de firma/normalización/Medusa.
@@ -30,6 +32,7 @@ entrada de pedidos y la actividad. El Panel Usuario (SPEC-006) no está implemen
 - [`specs/005-license-suspension`](specs/005-license-suspension/spec.md): licencias, planes y suspensión
   (SPEC-008).
 - [`specs/006-admin-panel`](specs/006-admin-panel/spec.md): Panel Admin (SPEC-005).
+- [`specs/007-user-panel`](specs/007-user-panel/spec.md): Panel Usuario (SPEC-006).
 - [`docs`](docs/TECHNICAL_DOCUMENT.md): documento técnico y runbooks operativos.
 
 ## Puesta en marcha
@@ -73,5 +76,6 @@ La guía de ingesta y su runbook están en
 - [Runbook de provisioning](docs/runbooks/tenant-provisioning.md)
 - [Runbook de notificaciones](docs/runbooks/notifications.md)
 - [Runbook de licencias y suspensión](docs/runbooks/license-suspension.md)
+- [Runbook del Panel Usuario](docs/runbooks/user-panel.md)
 - [Documento técnico](docs/TECHNICAL_DOCUMENT.md)
 - [Constitución del proyecto](.specify/memory/constitution.md)

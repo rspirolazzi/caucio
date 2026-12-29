@@ -90,7 +90,7 @@ secretos. `in_app` se siembra configurado y habilitado.
 ### `panel_user_notification_preference`
 
 PK `panel_user_id`, FK a `panel_user` con borrado en cascada. `email_enabled` es falso por defecto. El
-aviso en la aplicación está siempre activo.
+aviso en la aplicación está siempre activo; SPEC-006 agrega si suena.
 
 ### `tracking_link`
 

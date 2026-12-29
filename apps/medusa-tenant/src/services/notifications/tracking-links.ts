@@ -28,6 +28,19 @@ export function trackingConfigFromEnv(): TrackingLinkConfig | null {
   return baseUrl && slug && secret ? { baseUrl, slug, secret } : null
 }
 
+/** For who asks for a link, instead of sending a notification that can go without it. */
+export function requireTrackingConfig(): TrackingLinkConfig {
+  const config = trackingConfigFromEnv()
+  if (!config) {
+    throw new NotificationChannelError(
+      503,
+      "TRACKING_NOT_CONFIGURED",
+      "The tracking page is not configured"
+    )
+  }
+  return config
+}
+
 function signature(secret: string, id: string, version: number): Buffer {
   return createHmac("sha256", secret).update(`${id}:${version}`).digest()
 }

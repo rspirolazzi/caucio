@@ -109,7 +109,7 @@ export async function attachConsumer(
   return consumerId
 }
 
-const MERCHANT_ROLES = ["admin", "write"]
+export const MERCHANT_ROLES = ["admin", "write"]
 
 /** Checked again before each attempt: the person can change role or be revoked after the event. */
 export function receivesMerchantNotices(role: string | null): boolean {
@@ -118,22 +118,22 @@ export function receivesMerchantNotices(role: string | null): boolean {
 
 export interface MerchantRecipient {
   id: string
-  /** Null when the person did not turn on the email or the address is not valid. */
-  email: string | null
+  email: string
 }
 
+/** Who turned on the email and has a valid address. */
 export async function loadMerchantRecipients(client: PoolClient): Promise<MerchantRecipient[]> {
-  const result = await client.query<{ id: string; email: string; email_enabled: boolean }>(
-    `SELECT person.id, person.email, COALESCE(preference.email_enabled, false) AS email_enabled
+  const result = await client.query<MerchantRecipient>(
+    `SELECT person.id, person.email
        FROM panel_user person
-       LEFT JOIN panel_user_notification_preference preference
-         ON preference.panel_user_id = person.id
+       JOIN panel_user_notification_preference preference
+         ON preference.panel_user_id = person.id AND preference.email_enabled
       WHERE person.role = ANY ($1) AND person.revoked_at IS NULL
       ORDER BY person.created_at, person.id`,
     [MERCHANT_ROLES]
   )
-  return result.rows.map(({ id, email, email_enabled: enabled }) => ({
-    id,
-    email: enabled ? normalizeDestination("email", email) : null,
-  }))
+  return result.rows.flatMap(({ id, email }) => {
+    const valid = normalizeDestination("email", email)
+    return valid ? [{ id, email: valid }] : []
+  })
 }

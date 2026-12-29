@@ -56,6 +56,7 @@ MEDUSA_BACKEND_URL
 TENANT_ID, TENANT_SLUG, MERCHANT_NAME
 NOTIFICATIONS_GATEWAY_URL, NOTIFICATIONS_GATEWAY_TOKEN
 TRACKING_BASE_URL, TRACKING_LINK_SECRET
+USER_PANEL_BASE_URL
 ```
 
 `DATABASE_PASSWORD`, `JWT_SECRET`, `COOKIE_SECRET`, `MEDUSA_INTERNAL_TOKEN`,
@@ -99,7 +100,7 @@ ejecución de cada tenant.
 El contrato de la API interna está en
 [`specs/002-webhook-ingestion/contracts/medusa-order-ingestion.openapi.yaml`](../../specs/002-webhook-ingestion/contracts/medusa-order-ingestion.openapi.yaml).
 La normalización de payloads de canal ocurre en n8n; Medusa valida el modelo común, crea el pedido
-en `CREATED`, aplica la transición contra el catálogo versionado del pedido, preserva el estado
+en `CREATED`, avanza hasta el estado que informa el canal según el catálogo versionado del pedido, preserva el estado
 válido anterior cuando falta el mapeo y registra una alerta. La tabla `order_status` y la versión 1
 son la base; los estados custom se agregan como versiones nuevas del catálogo.
 
@@ -111,8 +112,7 @@ informe; los campos de canal se actualizan en la misma transacción lógica del 
 ## Límites actuales
 
 Los estados custom se agregan como versiones de datos del catálogo (no con una migración de código
-por tenant); no se editan workflows de n8n desde este runtime. El ingreso al Panel Usuario y su límite de
-intentos se definen en SPEC-006; acá solo está `change-password`, que valida la contraseña y la cambia. La lectura de
+por tenant); no se editan workflows de n8n desde este runtime. La lectura de
 alertas usa `limit` y devuelve `next_cursor: null` en esta entrega.
 
 ## Catálogo versionado de estados (SPEC-003)
@@ -129,8 +129,9 @@ append-only del historial.
 - `POST /internal/orders/{id}/transitions` valida y aplica una transición contra la versión fijada al
   pedido.
 - `GET /internal/orders/{id}/status-history` devuelve el historial cronológico.
-- `POST /internal/orders` crea el pedido en `CREATED`, valida la primera transición antes de crear y
-  devuelve `422 INVALID_STATE_TRANSITION` cuando no es alcanzable.
+- `POST /internal/orders` crea el pedido en `CREATED` y lo avanza hasta el estado informado, aunque
+  saltee pasos. Nunca lo hace retroceder: guarda la diferencia en `channel_status`. Devuelve
+  `422 INVALID_STATE_TRANSITION` si el estado no existe en la versión del pedido.
 
 Los estados custom son adicionales o reemplazos por tenant; `CREATED`, `CANCELLED` y `FAILED` no se
 reemplazan. Un reemplazo de `DELIVERED` es un cierre terminal. Los pedidos existentes conservan su
@@ -178,3 +179,16 @@ Un middleware global (`src/api/middlewares.ts`) lo consulta en cada pedido. Con 
 | Lo demás, también con una sesión abierta | `403 TENANT_SUSPENDED` |
 
 Si no puede leer el estado, responde `503`. Una ruta nueva queda bloqueada por defecto.
+
+## Panel Usuario (SPEC-006)
+
+`src/api/panel/` es la API de la aplicación del comerciante, según su
+[contrato](../../specs/007-user-panel/contracts/user-panel.openapi.yaml). Es lo único que Traefik publica de este contenedor
+en el dominio de la aplicación. `Migration20260101000006.ts` agrega las sesiones, la actividad y sus índices.
+
+- Toda ruta se escribe con `panelRoute(rol, …)` de `src/lib/panel-routes.ts`, que comprueba la sesión, el origen y el rol.
+  `tests/contract/test_user_panel_permissions.py` de `apps/admin-api` falla si una ruta no está en el contrato o no
+  rechaza a quien debe.
+- `src/services/panel/` tiene la lógica. Los cambios de estado, usuarios y canales usan los mismos servicios que `/internal`.
+- Un error sin código conocido se registra solo con su nombre y una referencia, porque su texto puede traer datos.
+- Traefik y Medusa registran las direcciones: ningún dato personal va en la consulta. La búsqueda usa `X-Search`.

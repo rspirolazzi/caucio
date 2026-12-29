@@ -1,6 +1,8 @@
-import type { Pool } from "pg"
+import type { Pool, PoolClient } from "pg"
 import { withTransaction } from "../services/order-state-transitions"
+import { type PanelAction, recordActivity } from "./panel-activity"
 import type { PanelRole } from "./panel-actor"
+import { closeUserSessions } from "./panel-session"
 import { hashPassword, UNKNOWN_USER_HASH, verifyPassword } from "./passwords"
 
 export const MAX_PANEL_USERS = 3
@@ -30,6 +32,44 @@ export class PanelUserError extends Error {
 
 const notFound = () => new PanelUserError(404, "PANEL_USER_NOT_FOUND", "The user does not exist")
 
+/**
+ * A person of the merchant. What they do is recorded with the change, and cannot leave the
+ * merchant without an administrator. The operator, who has its own record, can.
+ */
+export interface MerchantAuthor {
+  id: string
+  /** What the person sees next to an error. */
+  reference: string
+}
+
+const record = async (
+  client: PoolClient,
+  author: MerchantAuthor | undefined,
+  action: PanelAction,
+  target: string
+) => {
+  if (!author) return
+  const { id: actorId, reference } = author
+  await recordActivity(client, { actorId, action, target, result: "succeeded", reference })
+}
+
+/** One change at a time, or two could take the last place. It does not block who reads. */
+const lockUsers = (client: PoolClient) =>
+  client.query(`LOCK TABLE panel_user IN SHARE ROW EXCLUSIVE MODE`)
+
+/** Needs the lock. Who did not choose a password yet may never enter, so it does not count. */
+async function requireAnotherAdmin(client: PoolClient, id: string): Promise<void> {
+  const others = await client.query(
+    `SELECT 1 FROM panel_user
+      WHERE id <> $1 AND role = 'admin' AND revoked_at IS NULL AND NOT must_change_password
+      LIMIT 1`,
+    [id]
+  )
+  if (!others.rows[0]) {
+    throw new PanelUserError(409, "LAST_ADMIN", "It is the only active administrator")
+  }
+}
+
 /** The password hash never leaves the database. */
 const COLUMNS = `id, email, role,
             CASE WHEN revoked_at IS NOT NULL THEN 'revoked'
@@ -48,12 +88,12 @@ export async function listPanelUsers(pool: Pool): Promise<PanelUser[]> {
 /** A revoked user with the same email is recovered, so its previous actions keep their author. */
 export async function createPanelUser(
   pool: Pool,
-  user: { email: string; role: PanelRole; password: string }
+  user: { email: string; role: PanelRole; password: string },
+  author?: MerchantAuthor
 ): Promise<PanelUser> {
   const hash = await hashPassword(user.password)
   return withTransaction(pool, async (client) => {
-    // One at a time, or two could take the last place. It does not block who reads.
-    await client.query(`LOCK TABLE panel_user IN SHARE ROW EXCLUSIVE MODE`)
+    await lockUsers(client)
     const current = await client.query<{ email: string }>(
       `SELECT email FROM panel_user WHERE revoked_at IS NULL`
     )
@@ -68,10 +108,12 @@ export async function createPanelUser(
        VALUES ($1, $2, $3, true, ${TEMPORARY_PASSWORD_EXPIRY})
        ON CONFLICT (email) DO UPDATE SET
          role = EXCLUDED.role, password_hash = EXCLUDED.password_hash, must_change_password = true,
-         password_expires_at = EXCLUDED.password_expires_at, revoked_at = NULL, updated_at = now()
+         password_expires_at = EXCLUDED.password_expires_at, revoked_at = NULL,
+         failed_attempts = 0, locked_until = NULL, updated_at = now()
        RETURNING ${COLUMNS}`,
       [user.email, user.role, hash]
     )
+    await record(client, author, "user.created", saved.rows[0].id)
     return saved.rows[0]
   })
 }
@@ -80,49 +122,78 @@ export async function createPanelUser(
 export async function changeRole(
   pool: Pool,
   id: string,
-  role: PanelRole,
-  expected: PanelRole
+  change: { role: PanelRole; expected: PanelRole },
+  author?: MerchantAuthor
 ): Promise<PanelUser> {
-  const changed = await pool.query<PanelUser>(
-    `UPDATE panel_user SET role = $2, updated_at = now()
-      WHERE id = $1 AND revoked_at IS NULL AND role IN ($2, $3)
-      RETURNING ${COLUMNS}`,
-    [id, role, expected]
-  )
-  if (changed.rows[0]) return changed.rows[0]
-  const found = await pool.query(`SELECT 1 FROM panel_user WHERE id = $1 AND revoked_at IS NULL`, [id])
-  if (!found.rows[0]) throw notFound()
-  throw new PanelUserError(409, "STALE_DATA", "The role changed meanwhile")
+  const { role, expected } = change
+  return withTransaction(pool, async (client) => {
+    await lockUsers(client)
+    const found = await client.query<PanelUser>(
+      `SELECT ${COLUMNS} FROM panel_user WHERE id = $1 AND revoked_at IS NULL`,
+      [id]
+    )
+    const user = found.rows[0]
+    if (!user) throw notFound()
+    if (user.role === role) return user
+    if (user.role !== expected) {
+      throw new PanelUserError(409, "STALE_DATA", "The role changed meanwhile")
+    }
+    if (author && user.role === "admin") await requireAnotherAdmin(client, id)
+    await client.query(`UPDATE panel_user SET role = $2, updated_at = now() WHERE id = $1`, [id, role])
+    await record(client, author, "user.role_changed", id)
+    return { ...user, role }
+  })
 }
 
 /** Every request reads the user again, so it has effect at once. Repeating it changes nothing. */
-export async function revokePanelUser(pool: Pool, id: string): Promise<void> {
-  const revoked = await pool.query(
-    `UPDATE panel_user
-        SET updated_at = CASE WHEN revoked_at IS NULL THEN now() ELSE updated_at END,
-            revoked_at = COALESCE(revoked_at, now())
-      WHERE id = $1`,
-    [id]
-  )
-  if (!revoked.rowCount) throw notFound()
+export async function revokePanelUser(
+  pool: Pool,
+  id: string,
+  author?: MerchantAuthor
+): Promise<void> {
+  await withTransaction(pool, async (client) => {
+    await lockUsers(client)
+    const found = await client.query<{ role: PanelRole; revoked_at: Date | null }>(
+      `SELECT role, revoked_at FROM panel_user WHERE id = $1`,
+      [id]
+    )
+    const user = found.rows[0]
+    if (!user) throw notFound()
+    if (!user.revoked_at) {
+      if (author && user.role === "admin") await requireAnotherAdmin(client, id)
+      await client.query(
+        `UPDATE panel_user SET revoked_at = now(), updated_at = now() WHERE id = $1`,
+        [id]
+      )
+      await record(client, author, "user.revoked", id)
+    }
+    // Or they would be valid again if the user is recovered.
+    await closeUserSessions(client, id)
+  })
 }
 
 export async function setTemporaryPassword(
   pool: Pool,
   id: string,
-  password: string
+  password: string,
+  author?: MerchantAuthor
 ): Promise<PanelUser> {
   const hash = await hashPassword(password)
-  const changed = await pool.query<PanelUser>(
-    `UPDATE panel_user
-        SET password_hash = $2, must_change_password = true,
-            password_expires_at = ${TEMPORARY_PASSWORD_EXPIRY}, updated_at = now()
-      WHERE id = $1 AND revoked_at IS NULL
-      RETURNING ${COLUMNS}`,
-    [id, hash]
-  )
-  if (!changed.rows[0]) throw notFound()
-  return changed.rows[0]
+  return withTransaction(pool, async (client) => {
+    const changed = await client.query<PanelUser>(
+      `UPDATE panel_user
+          SET password_hash = $2, must_change_password = true,
+              password_expires_at = ${TEMPORARY_PASSWORD_EXPIRY},
+              failed_attempts = 0, locked_until = NULL, updated_at = now()
+        WHERE id = $1 AND revoked_at IS NULL
+        RETURNING ${COLUMNS}`,
+      [id, hash]
+    )
+    if (!changed.rows[0]) throw notFound()
+    await closeUserSessions(client, id)
+    await record(client, author, "user.password_reset", id)
+    return changed.rows[0]
+  })
 }
 
 /** Every rejection is the same and takes the same time, so it does not tell which users exist. */
@@ -141,13 +212,17 @@ export async function changePassword(
   const user = found.rows[0]
   const valid = await verifyPassword(request.current, user?.password_hash ?? UNKNOWN_USER_HASH)
   if (!user?.usable || !valid) throw rejected()
-  // The conditions discard it if the user was revoked or got another password meanwhile.
-  const changed = await pool.query(
-    `UPDATE panel_user
-        SET password_hash = $2, must_change_password = false, password_expires_at = NULL,
-            updated_at = now()
-      WHERE id = $1 AND password_hash = $3 AND revoked_at IS NULL`,
-    [user.id, await hashPassword(request.next), user.password_hash]
-  )
-  if (!changed.rowCount) throw rejected()
+  const hash = await hashPassword(request.next)
+  await withTransaction(pool, async (client) => {
+    // The conditions discard it if the user was revoked or got another password meanwhile.
+    const changed = await client.query(
+      `UPDATE panel_user
+          SET password_hash = $2, must_change_password = false, password_expires_at = NULL,
+              updated_at = now()
+        WHERE id = $1 AND password_hash = $3 AND revoked_at IS NULL`,
+      [user.id, hash, user.password_hash]
+    )
+    if (!changed.rowCount) throw rejected()
+    await closeUserSessions(client, user.id)
+  })
 }

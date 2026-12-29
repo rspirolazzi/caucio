@@ -13,12 +13,8 @@ def test_medusa_order_service_upsert_catalog_and_history_contract() -> None:
     service = (MEDUSA_ROOT / "src" / "services" / "order-ingestion.ts").as_uri()
     script = f"""
 const {{ upsertIngestedOrder, listMappingAlerts }} = await import({json.dumps(service)});
-const edges = new Set([
-  "CREATED->IN_PREPARATION", "IN_PREPARATION->READY", "READY->IN_TRANSIT",
-  "IN_TRANSIT->DELIVERED", "CREATED->CANCELLED", "CREATED->FAILED",
-  "IN_PREPARATION->CANCELLED", "IN_PREPARATION->FAILED", "READY->CANCELLED",
-  "READY->FAILED", "IN_TRANSIT->CANCELLED", "IN_TRANSIT->FAILED",
-]);
+const flow = ["CREATED", "IN_PREPARATION", "READY", "IN_TRANSIT", "DELIVERED", "CANCELLED", "FAILED"]
+  .map((code, index) => ({{ code, sort_order: index + 1, is_terminal: index > 3, replaces_code: null }}));
 const state = {{ existing: false, canonical: "CREATED", version: 1, mappingVersion: null }};
 const history = [];
 const created = [];
@@ -30,9 +26,7 @@ const pool = {{
       return {{ rows: state.existing ? [{{ id: "order-existing", canonical_status: state.canonical, state_catalog_version: state.version }}] : [] }};
     }}
     if (sql.includes('SELECT version FROM order_state_catalog_version')) return {{ rows: [{{ version: 1 }}] }};
-    if (sql.includes('FROM order_state_transition')) {{
-      return {{ rows: edges.has(`${{params[1]}}->${{params[2]}}`) ? [{{ one: 1 }}] : [] }};
-    }}
+    if (sql.includes('FROM order_state_definition')) return {{ rows: flow }};
     if (sql.includes('SELECT canonical_status, state_catalog_version, mapping_version')) {{
       return {{ rows: [{{ canonical_status: state.canonical, state_catalog_version: state.version, mapping_version: state.mappingVersion }}] }};
     }}
@@ -75,9 +69,6 @@ const pool = {{
         return {{ rows: row ? [row] : [] }};
       }}
       if (sql.startsWith('SELECT id FROM order_status_history')) return {{ rows: [] }};
-      if (sql.startsWith('SELECT * FROM order_state_transition') || sql.includes('FROM order_state_transition')) {{
-        return {{ rows: edges.has(`${{params[1]}}->${{params[2]}}`) ? [{{ one: 1 }}] : [] }};
-      }}
       return {{ rows: [] }};
     }},
     release() {{}},
@@ -100,7 +91,10 @@ state.existing = true;
 const updatePayload = {{ ...payload, event_id: "evt-2", raw_status: "in_preparation", mapping_missing: false, status: "IN_PREPARATION" }};
 const updateResult = await upsertIngestedOrder(orderService, pool, updatePayload);
 state.existing = false;
-const invalidPayload = {{ ...payload, event_id: "evt-invalid", external_order_id: "R-INVALID", status: "READY", mapping_missing: false }};
+state.canonical = "CREATED";
+const readyPayload = {{ ...payload, event_id: "evt-ready", external_order_id: "R-READY", status: "READY", mapping_missing: false }};
+const readyResult = await upsertIngestedOrder(orderService, pool, readyPayload);
+const invalidPayload = {{ ...readyPayload, event_id: "evt-invalid", external_order_id: "R-INVALID", status: "PACKED" }};
 let invalidCode = null;
 try {{
   await upsertIngestedOrder(orderService, pool, invalidPayload);
@@ -109,7 +103,7 @@ try {{
 }}
 const alertPool = {{ query: async () => ({{ rows: [{{ id: "a-1", order_id: "o-1", channel: "rappi", external_order_id: "R-1", event_id: "evt-1", raw_status: "unknown", canonical_status: "CREATED", detected_at: "2026-01-01T00:00:00Z", resolved_at: null }}] }}) }};
 const alerts = await listMappingAlerts(alertPool, {{ channel: "rappi", resolved: false, limit: 10 }});
-console.log(JSON.stringify({{ createdResult, updateResult, invalidCode, history, created, updated, addedItems, alerts }}));
+console.log(JSON.stringify({{ createdResult, updateResult, readyResult, invalidCode, history, created, updated, addedItems, alerts }}));
 """
     result = run_node_json(script, extra_args=["--experimental-strip-types"])
     assert result["createdResult"]["created"] is True
@@ -119,15 +113,25 @@ console.log(JSON.stringify({{ createdResult, updateResult, invalidCode, history,
     assert result["createdResult"]["mapping_alert_id"] == "alert-1"
     assert result["updateResult"]["updated"] is True
     assert result["updateResult"]["status"] == "IN_PREPARATION"
+    assert [result[name]["status_applied"] for name in ("createdResult", "updateResult")] == [
+        False, True,
+    ]
+    # Medusa learns about the order late: the channel already passed the first steps.
+    assert (result["readyResult"]["status"], result["readyResult"]["status_applied"]) == (
+        "READY", True,
+    )
     assert result["invalidCode"] == "INVALID_STATE_TRANSITION"
-    assert len(result["created"]) == 1
+    # The rejected one leaves no order behind.
+    assert len(result["created"]) == 2
     assert result["created"][0]["currency_code"] == "ars"
     assert result["created"][0]["items"][0]["title"] == "Pizza"
     assert result["updated"][0]["id"] == "order-existing"
     # The Order module does not accept items in updateOrders.
     assert "items" not in result["updated"][0]["data"]
     assert [item["title"] for item in result["addedItems"]] == ["Pizza"]
-    assert [entry["to_status"] for entry in result["history"]] == ["CREATED", "IN_PREPARATION"]
+    assert [entry["to_status"] for entry in result["history"]] == [
+        "CREATED", "IN_PREPARATION", "READY",
+    ]
     assert result["alerts"][0]["canonical_status"] == "CREATED"
 
 

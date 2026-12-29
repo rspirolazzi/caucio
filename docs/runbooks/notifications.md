@@ -2,7 +2,7 @@
 
 **Alcance:** SPEC-004. Cubre la instalación de Novu Community, su prueba previa, el gateway, las
 credenciales, los avisos al consumidor y al comerciante, el respaldo, las métricas y qué hacer ante una
-caída. La bandeja en la aplicación espera Novu 3.22.0.
+caída. La bandeja del consumidor espera Novu 3.22.0.
 
 ## 1. Instalación local
 
@@ -136,7 +136,8 @@ el sufijo `-previous`; al repetir la tarea se conserva hasta que el nuevo esté 
 
 ## 6. Credenciales del comerciante
 
-Un usuario `admin` del panel las administra en `/internal/notifications/channels` de su Medusa. El valor
+Un usuario `admin` las administra en el [Panel Usuario](user-panel.md#avisos-a-compradores) o en
+`/internal/notifications/channels` de su Medusa. El valor
 pasa por el gateway y queda solo en Novu, en la integración `{tenant_id}-{canal}`.
 
 - **Rotar:** guardar las credenciales nuevas sobre las anteriores. El siguiente aviso ya las usa. Un canal
@@ -223,11 +224,11 @@ renueva (`410`).
 ## 8. Avisos al comerciante
 
 Los usuarios `admin` y `write` reciben en la aplicación los pedidos nuevos, las cancelaciones y los
-fallos definitivos de ingesta. No hace falta ninguna credencial del comerciante. Hasta Novu 3.22.0 y
-SPEC-006 esos avisos se guardan en Novu, pero no hay pantalla para verlos.
+fallos definitivos de ingesta. No hace falta ninguna credencial del comerciante. Los guarda el Medusa de su
+comercio junto con el hecho, sin pasar por Novu: ver [Panel Usuario](user-panel.md#avisos).
 
-**Email.** Está desactivado por defecto y cada persona lo activa para sí misma con `PUT
-/internal/notifications/me/preferences` y `{"email_enabled": true}`. Sale por la integración
+**Email.** Está desactivado por defecto y cada persona lo activa para sí misma en Mi
+cuenta, o con `PUT /internal/notifications/me/preferences` y `{"email_enabled": true}`. Sale por la integración
 `platform-email`: completar `PLATFORM_SMTP_*` y ejecutar el bootstrap. Sin ella, esos emails fallan.
 
 **Fallos de ingesta.** `admin-worker` ejecuta `admin_api.report_ingestion_failures` cada minuto. Lee en
@@ -241,7 +242,7 @@ aviso por canal, motivo y hora.
 | Un envío `failed` / `RECIPIENT_REVOKED` | La persona perdió el rol o fue eliminada antes del envío |
 
 Prueba del 2026-12-24 con Convoy, Medusa y Novu reales: tres webhooks agotados y dos corridas de la tarea
-generaron un solo aviso, dos entregas en la aplicación y un email de la plataforma.
+generaron un solo aviso, dos entregas en la aplicación (entonces por Novu) y un email de la plataforma.
 
 ## 9. Puesta en marcha
 
@@ -249,7 +250,7 @@ generaron un solo aviso, dos entregas en la aplicación y un email de la platafo
    producción, `TRACKING_BASE_URL` va con HTTPS y `NOVU_SAFE_OUTBOUND_ALLOW` queda vacía.
 2. Instalar Novu y ejecutar el bootstrap (sección 1) y la prueba previa (sección 3).
 3. Construir `medusa-tenant` y el resto de las imágenes, y aplicar `alembic upgrade head`.
-4. Levantar `admin-fastapi`, `admin-worker` y `tracking-page`.
+4. Levantar `admin-fastapi`, `admin-worker`, `tracking-page` y `user-panel`.
 5. Habilitar los tenants existentes (sección 5). Los nuevos quedan listos en el alta.
 6. Comprobar que `/internal/` no responde desde internet.
 

@@ -9,7 +9,7 @@ import { setTemporaryPassword } from "../../../../../lib/panel-users"
 import { isAcceptablePassword } from "../../../../../lib/passwords"
 
 export const PUT = panelUserRoute(async ({ pool, req, res }) => {
-  const id = readId(req)
+  const id = readId(req.params.id)
   const { password } = readBody(req, "password")
   if (!isAcceptablePassword(password)) throw invalid("The password is not valid")
   const user = await setTemporaryPassword(pool, id, password)
