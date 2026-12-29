@@ -32,9 +32,12 @@ paths:
         Un pedido nuevo se crea en CREATED y se registra su historial; uno existente se
         actualiza sin crear otro. Los campos opcionales ausentes conservan el valor conocido.
         Si mapping_missing es true, se registra una alerta y no se intenta transición de
-        estado; un pedido existente conserva su último estado válido. Un estado alcanzable
-        se valida contra el catálogo versionado del pedido. Una transición inválida devuelve
-        422 INVALID_STATE_TRANSITION sin crear ni modificar el pedido.
+        estado; un pedido existente conserva su último estado válido.
+        El canal informa lo que ya pasó: puede saltear pasos, y el pedido avanza con una sola
+        entrada. Si informa uno anterior, o el pedido ya está cerrado, el pedido conserva su
+        estado y status_applied es falso. Reglas en SPEC-006, contracts/orders.md.
+        422 INVALID_STATE_TRANSITION solo si el estado no existe en la versión del pedido, y
+        entonces no se crea ni se modifica nada.
       parameters:
         - $ref: '#/components/parameters/InternalToken'
       requestBody:
@@ -69,7 +72,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Problem'
         '422':
-          description: El estado canónico, el canal o la transición no son válidos
+          description: El estado canónico o el canal no son válidos, o el estado no existe en la versión del pedido
           content:
             application/problem+json:
               schema:
@@ -263,7 +266,7 @@ components:
           format: date-time
     OrderUpsertResponse:
       type: object
-      required: [order_id, created, updated, raw_status, state_catalog_version, mapping_version]
+      required: [order_id, created, updated, status_applied, raw_status, state_catalog_version, mapping_version]
       properties:
         order_id:
           type: string
@@ -276,6 +279,9 @@ components:
           nullable: true
           allOf:
             - $ref: '#/components/schemas/CanonicalStatus'
+        status_applied:
+          type: boolean
+          description: Si el pedido está en el estado que informó el canal. Falso también sin mapeo.
         raw_status:
           type: string
         mapping_alert_id:

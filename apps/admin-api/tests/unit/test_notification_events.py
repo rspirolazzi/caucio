@@ -56,7 +56,7 @@ console.log(JSON.stringify({{ events }}));"""
     )
     assert result["events"] == [
         [expected, "history:h-1", "o-1", "CREATED", to_status, 2, '{"sales_channel":"rappi"}',
-         "2026-01-01T00:00:00.000Z"]
+         "2026-01-01T00:00:00.000Z", ["admin", "write"], None]
     ]
 
 

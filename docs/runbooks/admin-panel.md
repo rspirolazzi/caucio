@@ -180,7 +180,7 @@ Un cambio sin novedades por 2 minutos se vuelve a encolar solo.
 
 ## Usuarios del comercio
 
-La pestaña "Usuarios" administra a las personas que van a usar el Panel Usuario. Se guardan solo en el Medusa de
+La pestaña "Usuarios" administra a las personas que usan el [Panel Usuario](user-panel.md). Se guardan solo en el Medusa de
 cada comercio, con un máximo de 3 sin contar los revocados.
 
 - **Agregar** pide correo y rol, y muestra una contraseña temporal **una sola vez**. Hay que entregarla por un
@@ -195,9 +195,9 @@ cada comercio, con un máximo de 3 sin contar los revocados.
 Si se corta la conexión al crear un usuario, puede haber quedado creado sin que se viera su contraseña: aparece en
 la lista y se le genera otra.
 
-Quien tiene una contraseña temporal recibe `403 PASSWORD_CHANGE_REQUIRED` en todo lo que intente. **La pantalla para
-entrar y cambiarla llega con el Panel Usuario (SPEC-006)**; hasta entonces solo existe la operación interna
-`POST /internal/panel-users/change-password` de Medusa, sin publicar.
+Quien tiene una contraseña temporal elige la suya al entrar al Panel Usuario; antes de eso recibe
+`403 PASSWORD_CHANGE_REQUIRED` en todo lo demás. Un `admin` del comercio puede hacer lo mismo que esta pestaña desde Equipo,
+con el mismo límite, pero no puede dejar al comercio sin administración.
 
 Los comercios creados con una imagen anterior de Medusa responden `TENANT_INSTANCE_OUTDATED` hasta actualizar su
 contenedor. Después, sus usuarios necesitan una contraseña nueva: las anteriores dejan de servir.

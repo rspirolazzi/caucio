@@ -36,7 +36,7 @@ async def test_provisioning_registers_the_tenant(db_session, fake_stack, setting
     assert container.environment["NOTIFICATIONS_GATEWAY_URL"].endswith("/internal/notifications")
     assert "TRACKING_LINK_SECRET" in container.secret_environment
     [rule] = [value for key, value in container.labels.items() if key.endswith(".rule")]
-    assert "!PathRegexp(`(?i)^/(internal|public)(/|$)`)" in rule
+    assert "!PathRegexp(`(?i)^/(internal|public|panel)(/|$)`)" in rule
     assert container.environment["MERCHANT_NAME"] == result.tenant.name
     assert container.environment["TENANT_SLUG"] == result.tenant.slug
     assert container.environment["TENANT_ID"] == str(result.tenant.id)

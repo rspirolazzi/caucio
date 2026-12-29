@@ -17,7 +17,8 @@ al Medusa del tenant. n8n conserva la tabla de mapeo de estados nativos y su ver
 - `order.mapping_version`: última versión de la tabla de mapeo recibida desde n8n.
 
 La versión 1 es el flujo canónico y se crea en `Migration20260101000002.ts`. Las versiones custom se
-crean en el provisioning o desde `POST /admin/tenants/{tenant_id}/order-states`.
+crean en el provisioning, desde `POST /admin/tenants/{tenant_id}/order-states` o desde el
+[Panel Usuario](user-panel.md#estados-del-pedido), que también permite quitarlos.
 
 ## Provisioning
 
@@ -74,7 +75,7 @@ Todas las rutas requieren `X-Internal-Token` del tenant:
 - `POST /internal/order-states`.
 - `POST /internal/orders/{id}/transitions`.
 - `GET /internal/orders/{id}/status-history`.
-- `POST /internal/orders` (ingesta; valida la primera transición y `mapping_version`).
+- `POST /internal/orders` (ingesta; aplica el estado informado y `mapping_version`).
 
 Una transición manual recibe `to_status`, `actor` (`type=user|system`, `id`), `channel` e
 `idempotency_key`. Los roles `admin` y `write` pueden transitar; `read` recibe `403 FORBIDDEN`. El
@@ -84,10 +85,12 @@ sistema de ingesta se registra con `changed_by_type=system`.
 
 1. n8n normaliza el payload y aplica `status_map` del `ChannelSourceProfile`.
 2. Emite `mapping_version` (versión de la tabla) y `mapping_missing`.
-3. Medusa crea el pedido en `CREATED`, registra la creación y valida `CREATED -> to_status`.
-4. Si la arista no existe, no crea/modifica el pedido y devuelve `422 INVALID_STATE_TRANSITION`.
+3. Medusa crea el pedido en `CREATED`, registra la creación y avanza hasta el estado informado, aunque saltee pasos.
+4. Si el canal informa un estado anterior o el pedido ya está cerrado, el pedido conserva el suyo y la
+   respuesta trae `status_applied: false`. El Panel Usuario muestra la diferencia.
 5. Si falta el mapeo, no intenta transición, conserva el último estado y registra la alerta.
-6. Un pedido existente valida contra la versión fijada al pedido, no contra la versión activa.
+6. Un pedido existente usa la versión fijada al pedido, no la activa. Si el estado no existe en ella, no
+   crea ni modifica nada y devuelve `422 INVALID_STATE_TRANSITION`.
 
 ## Verificaciones
 

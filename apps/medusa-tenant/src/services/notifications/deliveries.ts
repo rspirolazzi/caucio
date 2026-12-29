@@ -1,7 +1,7 @@
 import type { Pool } from "pg"
 import { NotificationChannelError } from "./channels"
 
-const STATUSES = new Set([
+export const DELIVERY_STATUSES = new Set([
   "pending",
   "sent",
   "delivered",
@@ -31,7 +31,9 @@ export interface DeliveryView {
 export interface DeliveryFilters {
   delivery_id?: string
   order_id?: string
-  status?: string
+  /** Any of these. */
+  statuses?: string[]
+  recipient_type?: DeliveryView["recipient_type"]
   limit: number
   cursor?: { created_at: string; id: string }
 }
@@ -72,7 +74,7 @@ export function parseDeliveryFilters(query: Record<string, unknown>): DeliveryFi
   const deliveryId = read("delivery_id")
   if (deliveryId && !UUID.test(deliveryId)) throw invalid("delivery_id must be a UUID")
   const status = read("status")
-  if (status && !STATUSES.has(status)) throw invalid("status is not valid")
+  if (status && !DELIVERY_STATUSES.has(status)) throw invalid("status is not valid")
   const limit = read("limit") ?? "50"
   if (!/^\d{1,3}$/.test(limit) || Number(limit) < 1 || Number(limit) > 200) {
     throw invalid("limit must be between 1 and 200")
@@ -81,7 +83,7 @@ export function parseDeliveryFilters(query: Record<string, unknown>): DeliveryFi
   return {
     delivery_id: deliveryId,
     order_id: read("order_id"),
-    status,
+    statuses: status ? [status] : undefined,
     limit: Number(limit),
     cursor: cursor ? parseCursor(cursor) : undefined,
   }
@@ -99,7 +101,10 @@ export async function listDeliveries(
   }
   if (filters.delivery_id) add((id) => `d.id = ${id}::uuid`, filters.delivery_id)
   if (filters.order_id) add((id) => `e.order_id = ${id}`, filters.order_id)
-  if (filters.status) add((status) => `d.status = ${status}`, filters.status)
+  if (filters.statuses?.length) {
+    add((statuses) => `d.status = ANY (${statuses}::text[])`, filters.statuses)
+  }
+  if (filters.recipient_type) add((type) => `d.recipient_type = ${type}`, filters.recipient_type)
   if (filters.cursor) {
     add(
       (at, id) => `(d.created_at, d.id) < (${at}::timestamptz, ${id}::uuid)`,

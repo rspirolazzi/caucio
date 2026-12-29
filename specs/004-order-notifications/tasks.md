@@ -100,7 +100,7 @@ duplicado.
 - [X] T030 [US1] Implementar `apps/medusa-tenant/src/services/notifications/channel-resolution.ts` con los pasos 3 y 4 de las Reglas, dejando la preferencia como entrada opcional.
 - [X] T031 [US1] Implementar `apps/medusa-tenant/src/services/notifications/dispatcher.ts`: tomar eventos y envíos con `FOR UPDATE SKIP LOCKED` y arriendo, crear los envíos, enviar un intento y registrar `sent`, `suspended` o `failed`.
 - [X] T032 [US1] Crear `apps/medusa-tenant/src/jobs/notification-dispatch.ts` (cada minuto) y despertar al dispatcher tras el commit en `apps/medusa-tenant/src/services/order-ingestion.ts` y en `transitionOrder` de `apps/medusa-tenant/src/services/order-state-transitions.ts`, sin esperar su resultado.
-- [ ] T033 [US1] Agregar `POST /inbox-sessions` a `apps/admin-api/src/admin_api/api/internal/notifications.py`, con token de corta vida limitado al suscriptor indicado y al context del tenant.
+- [ ] T033 [US1] Agregar `POST /inbox-sessions` a `apps/admin-api/src/admin_api/api/internal/notifications.py`, con token de corta vida limitado al suscriptor del pedido y al context del tenant. *Solo para el consumidor final: la bandeja del comerciante no usa Novu (SPEC-006).*
 - [ ] T034 [US1] Crear `apps/medusa-tenant/src/api/public/tracking/route.ts` y `apps/medusa-tenant/src/api/public/tracking/inbox-session/route.ts`, autenticadas con `X-Tracking-Token`. *Hecha `tracking`; `inbox-session` espera Novu 3.22.0.*
 - [ ] T035 [US1] Crear `apps/tracking-page/` (`package.json`, `vite.config.ts`, `src/`, `Dockerfile` con nginx): leer slug y token del fragmento, mostrar estado, recorrido y bandeja con `@novu/js`, y un mensaje único para enlaces no disponibles. Textos en `apps/tracking-page/src/i18n/es-AR.json` y pruebas con Vitest en `apps/tracking-page/tests/`. *Hecho salvo la bandeja, que espera Novu 3.22.0; mientras tanto, la página se actualiza cada 30 segundos.*
 - [ ] T036 [US1] Publicar la página, la API pública y las rutas de bandeja de Novu: agregar `tracking-page` a `infra/compose/docker-compose.yml` y extender `apps/admin-api/src/admin_api/integrations/traefik.py` con la ruta `/api/{slug}/tracking` por tenant, límite de solicitudes y retiro al suspender. Cubrirlo en `apps/admin-api/tests/unit/test_ingress_routes.py`. *Hecho salvo las rutas de bandeja de Novu, que esperan la 3.22.0.*
@@ -152,7 +152,7 @@ los avisos por rol y preferencia.
 
 - [X] T046 [US3] Extender `apps/medusa-tenant/src/services/notifications/recipients.ts` y `dispatcher.ts` de la misma carpeta con los destinatarios `merchant`, verificando el rol antes de cada intento.
 - [X] T047 [P] [US3] Agregar los textos del comerciante a `apps/medusa-tenant/src/services/notifications/content.ts` y `apps/medusa-tenant/src/i18n/es-AR.json`.
-- [ ] T048 [P] [US3] Crear `apps/medusa-tenant/src/api/internal/notifications/me/preferences/route.ts` y `apps/medusa-tenant/src/api/internal/notifications/me/inbox-session/route.ts`. *Parcial (2026-12-24): la ruta de preferencias está hecha; `inbox-session` espera Novu 3.22.0.*
+- [X] T048 [P] [US3] Crear `apps/medusa-tenant/src/api/internal/notifications/me/preferences/route.ts`. *`me/inbox-session` se eliminó (2026-12-29): el comerciante lee sus avisos en el Panel Usuario, sin Novu.*
 - [X] T049 [P] [US3] Crear `apps/medusa-tenant/src/api/internal/notifications/ingestion-failures/route.ts`, solo con token interno, con `dedupe_key` `ingestion:{channel}:{reason}:{hour}`.
 - [X] T050 [US3] Implementar `apps/admin-api/src/admin_api/services/notifications/ingestion_failures.py` y su tarea por minuto en `apps/admin-api/src/admin_api/workers/notification_tasks.py`: leer entregas agotadas de Convoy por tenant activo y publicarlas en su Medusa.
 
@@ -231,11 +231,11 @@ US1 a US5 → Polish
 ```
 
 - **T005 es un punto de control**: solo queda pendiente la prueba de tokens de suscriptor.
-- **Esperan Novu 3.22.0**: T033, la ruta `inbox-session` de T034 y T048, la bandeja de T035 y el
+- **Esperan Novu 3.22.0**: T033, la ruta `inbox-session` de T034, la bandeja de T035 y el
   método de tokens de T015. El resto de esas tareas y todas las demás pueden avanzar.
 - **Mientras tanto**: sin bandeja, el aviso al consumidor sale por email, así que conviene hacer US2
-  antes que US1. Los avisos al comerciante (US3) ya se envían, pero verlos en la
-  aplicación también espera la bandeja y SPEC-006.
+  antes que US1. Los avisos al comerciante (US3) no la necesitan: los guarda su Medusa y los muestra
+  SPEC-006.
 - **Cuando se publique**: `NOVU_VERSION=3.22.0` y `NOVU_SUBSCRIBER_TOKENS_ENABLED=true`, repetir la
   prueba previa de `docs/runbooks/notifications.md` y cerrar T005.
 - **US1**: solo requiere Foundational; con el fake de Novu se prueba completa.

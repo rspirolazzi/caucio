@@ -129,12 +129,12 @@ export async function isChannelConfigured(
 }
 
 export async function setChannelEnabled(
-  pool: Pool,
+  database: Pool | PoolClient,
   channel: NotificationChannel,
   enabled: boolean,
   actorId: string
 ): Promise<ChannelView> {
-  const result = await pool.query<ChannelRow>(
+  const result = await database.query<ChannelRow>(
     `UPDATE notification_channel
         SET is_enabled = $2, updated_by = $3, updated_at = NOW()
       WHERE channel = $1 AND (is_configured OR NOT $2)

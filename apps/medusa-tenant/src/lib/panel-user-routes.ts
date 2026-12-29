@@ -44,10 +44,9 @@ export function readEmail(value: unknown): string {
   return email
 }
 
-export function readId(req: MedusaRequest): string {
-  const { id } = req.params
+export function readId(id: string | undefined): string {
   // It cannot belong to anybody, and the database would fail to compare it.
-  if (!UUID.test(id ?? "")) {
+  if (!id || !UUID.test(id)) {
     throw new PanelUserError(404, "PANEL_USER_NOT_FOUND", "The user does not exist")
   }
   return id

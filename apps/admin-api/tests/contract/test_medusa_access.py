@@ -23,8 +23,9 @@ const pool = database({json.dumps(url)});
 const {{ tenantAccessGate }} = await load("lib/tenant-access.ts");
 const access = await load("api/internal/access/route.ts");
 const respond = async (call) => {{
-  const out = {{ status: 200, body: null, passed: false }};
-  const res = {{ status(c) {{ out.status = c; return res; }}, json(b) {{ out.body = b; return res; }},
+  const out = {{ status: 200, body: null, passed: false, headers: {{}} }};
+  const res = {{ getHeader(n) {{ return out.headers[n]; }}, setHeader(n, v) {{ out.headers[n] = v; }},
+                  status(c) {{ out.status = c; return res; }}, json(b) {{ out.body = b; return res; }},
                  type() {{ return res; }}, send(b) {{ out.body = b; return res; }} }};
   await call(res, () => {{ out.passed = true; }});
   return out;
@@ -87,6 +88,45 @@ emit([active, suspended, await all()]);""")
             else:
                 assert answer["body"]["code"] == "TENANT_SUSPENDED"
                 assert "contact" in text and "pay" not in text and "reason" not in text
+
+
+async def test_the_merchant_application_of_a_suspended_tenant(postgres_container) -> None:
+    async with tenant_database(postgres_container) as (_connection, url):
+        out = run(url, f"""
+const {{ openSession }} = await load("lib/panel-session.ts");
+const user = (await pool.query(
+  `INSERT INTO panel_user (email, role, password_hash) VALUES ('a@x.test', 'read', 'x') RETURNING id`)).rows[0];
+const token = await openSession(pool, user.id, "web");
+const cookie = {{ cookie: `other=1; caucio_panel_session=${{token}}` }};
+const bearer = {{ authorization: `Bearer ${{token}}` }};
+const calls = {{
+  cookie: ["GET", "/panel/orders", cookie], bearer: ["GET", "/PANEL/orders/", bearer],
+  nobody: ["GET", "/panel/orders"], unknown: ["GET", "/panel/me", {{ authorization: "Bearer x" }}],
+  internal: ["GET", "/panel/orders", {json.dumps(TOKEN)}], close: ["DELETE", "/panel/session", cookie],
+  login: ["POST", "/panel/session"], encoded: ["GET", "/panel/orders%2Fone", cookie],
+}};
+const all = async () => {{ const o = {{}}; for (const k in calls) o[k] = await gate(...calls[k]); return o; }};
+const active = await all();
+await put({{ suspended: true }}, {json.dumps(TOKEN)});
+emit([active, await all()]);""")
+    active, suspended = out
+    assert {name for name, answer in active.items() if not answer["passed"]} == {"encoded"}
+    answers = {
+        name: (answer["status"], (answer["body"] or {}).get("code"))
+        for name, answer in suspended.items() if not answer["passed"]
+    }
+    assert answers == {
+        "cookie": (403, "TENANT_SUSPENDED"),
+        "bearer": (403, "TENANT_SUSPENDED"),
+        "close": (403, "TENANT_SUSPENDED"),
+        "nobody": (401, "UNAUTHORIZED"),
+        "unknown": (401, "UNAUTHORIZED"),
+        "internal": (401, "UNAUTHORIZED"),
+        "encoded": (404, "NOT_FOUND"),
+    }
+    for answer in [*active.values(), *suspended.values()]:
+        assert answer["headers"]["Cache-Control"] == "no-store"
+        assert answer["headers"]["X-Correlation-ID"]
 
 
 async def test_setting_the_access_is_strict_and_repeatable(postgres_container) -> None:

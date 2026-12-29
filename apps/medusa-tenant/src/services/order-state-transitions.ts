@@ -44,6 +44,50 @@ export interface ApplyTransitionOptions {
   idempotencyKey?: string | null
   reason?: string | null
   metadata?: Record<string, unknown> | null
+  /** The caller already decided it with `advances`, so steps can be skipped. */
+  skipsSteps?: boolean
+  /** What the person was seeing. The change is rejected if the order is no longer there. */
+  expectedStatus?: string | null
+}
+
+export interface FlowState {
+  code: string
+  is_terminal: boolean
+  sort_order: number
+  replaces_code: string | null
+}
+
+export async function loadFlow(client: Pool | PoolClient, version: number): Promise<FlowState[]> {
+  const result = await client.query<FlowState>(
+    `SELECT code, is_terminal, sort_order, replaces_code
+       FROM order_state_definition WHERE catalog_version = $1`,
+    [version]
+  )
+  return result.rows
+}
+
+/** What a state of the channel is called in this version, where the merchant may have replaced it. */
+export function translateStatus(flow: FlowState[], status: string): string {
+  const found =
+    flow.find((state) => state.replaces_code === status) ??
+    flow.find((state) => state.code === status)
+  if (found) return found.code
+  throw new OrderStateTransitionError(
+    422,
+    "INVALID_STATE_TRANSITION",
+    `The state ${status} does not exist in the catalog version of the order`
+  )
+}
+
+/**
+ * Whether a report of the sales channel moves the order. It can skip steps, because the channel
+ * tells what already happened. It never goes back nor reopens an order.
+ */
+export function advances(flow: FlowState[], from: string, to: string): boolean {
+  const current = flow.find((state) => state.code === from)
+  const next = flow.find((state) => state.code === to)
+  if (!current || !next || current.is_terminal || CLOSURE_STATES.has(from)) return false
+  return CLOSURE_STATES.has(to) || next.sort_order > current.sort_order
 }
 
 /**
@@ -266,6 +310,15 @@ export async function applyTransitionWithClient(
   )
   if (existing) return responseFromHistory(existing, true)
 
+  // After the key: a repeated request finds the order already moved, and that is not a conflict.
+  if (options.expectedStatus && options.expectedStatus !== fromStatus) {
+    throw new OrderStateTransitionError(
+      409,
+      "ORDER_CHANGED",
+      `The order is no longer in ${options.expectedStatus}`
+    )
+  }
+
   if (toStatus === fromStatus) {
     const last = await lastHistory(client, order.id)
     if (!last) {
@@ -282,18 +335,20 @@ export async function applyTransitionWithClient(
     }
   }
 
-  const edge = await client.query(
-    `SELECT 1 FROM order_state_transition
-      WHERE catalog_version = $1 AND from_code = $2 AND to_code = $3
-      LIMIT 1`,
-    [order.state_catalog_version, fromStatus, toStatus]
-  )
-  if (!edge.rows[0]) {
-    throw new OrderStateTransitionError(
-      422,
-      "INVALID_STATE_TRANSITION",
-      `Transition ${fromStatus} -> ${toStatus} is not allowed by catalog version ${order.state_catalog_version}`
+  if (!options.skipsSteps) {
+    const edge = await client.query(
+      `SELECT 1 FROM order_state_transition
+        WHERE catalog_version = $1 AND from_code = $2 AND to_code = $3
+        LIMIT 1`,
+      [order.state_catalog_version, fromStatus, toStatus]
     )
+    if (!edge.rows[0]) {
+      throw new OrderStateTransitionError(
+        422,
+        "INVALID_STATE_TRANSITION",
+        `Transition ${fromStatus} -> ${toStatus} is not allowed by catalog version ${order.state_catalog_version}`
+      )
+    }
   }
 
   const inserted = await client.query(
@@ -330,6 +385,7 @@ export async function applyTransitionWithClient(
     catalogVersion: order.state_catalog_version,
     salesChannel: order.channel,
     occurredAt: history.occurred_at,
+    author: options.actor.type === "user" ? options.actor.id : null,
   })
   return responseFromHistory(history, false)
 }
@@ -343,6 +399,7 @@ export async function transitionOrder(
     channel?: string
     idempotencyKey?: string | null
     reason?: string | null
+    expectedStatus?: string | null
   }
 ): Promise<TransitionResponse> {
   if (request.actor.type === "user") {
@@ -367,6 +424,7 @@ export async function transitionOrder(
       channel: request.channel ?? "panel",
       idempotencyKey: request.idempotencyKey ?? null,
       reason: request.reason ?? null,
+      expectedStatus: request.expectedStatus ?? null,
     })
     await client.query("COMMIT")
     // Not awaited: the transition never waits for its notifications.

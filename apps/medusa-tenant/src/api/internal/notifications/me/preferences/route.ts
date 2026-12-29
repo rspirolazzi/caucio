@@ -12,7 +12,8 @@ const pool = new Pool({ connectionString: buildDatabaseUrl() })
 /** The person is always the one of X-Actor-Id. Nobody can change the choice of another. */
 export async function GET(req: MedusaRequest, res: MedusaResponse): Promise<void> {
   await asPanelUser(pool, req, res, ["admin", "write"], async (actor) => {
-    res.status(200).json(await getMerchantPreference(pool, actor.id))
+    const { email_enabled } = await getMerchantPreference(pool, actor.id)
+    res.status(200).json({ email_enabled })
   })
 }
 
@@ -23,6 +24,7 @@ export async function PUT(req: MedusaRequest, res: MedusaResponse): Promise<void
       res.status(422).json({ code: "VALIDATION_ERROR", message: "email_enabled must be a boolean" })
       return
     }
-    res.status(200).json(await setMerchantPreference(pool, actor.id, enabled))
+    await setMerchantPreference(pool, actor.id, { email_enabled: enabled })
+    res.status(200).json({ email_enabled: enabled })
   })
 }

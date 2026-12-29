@@ -207,6 +207,7 @@ async def cleanup_attempt(
     for resource in notifications:
         try:
             await stack.traefik.delete_tracking_route(tenant.slug)
+            await stack.traefik.delete_user_panel_route(tenant.slug)
             await unregister_tenant(session, tenant_id=attempt.tenant_id, novu=stack.novu)
             resource.status = ResourceStatus.DELETED
         except IntegrationError as exc:

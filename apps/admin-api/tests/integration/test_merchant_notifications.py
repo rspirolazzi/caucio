@@ -1,4 +1,7 @@
-"""Notices for the people who work in the business, against PostgreSQL and a recording gateway."""
+"""Emails for the people who work in the business, against PostgreSQL and a recording gateway.
+
+Their application has its own notices: see `test_user_panel_notices.py`.
+"""
 
 from __future__ import annotations
 
@@ -36,11 +39,18 @@ class Merchants(Tenant):
         }
         return self.users
 
-    async def turn_on_email(self, role: str) -> None:
-        await self.connection.execute(
-            "INSERT INTO panel_user_notification_preference (panel_user_id, email_enabled)"
-            " VALUES ($1::uuid, true)", self.users[role],
-        )
+    async def turn_on_email(self, *roles: str) -> None:
+        for role in roles:
+            await self.connection.execute(
+                "INSERT INTO panel_user_notification_preference (panel_user_id, email_enabled)"
+                " VALUES ($1::uuid, true)", self.users[role],
+            )
+
+    async def emails(self) -> list[dict]:
+        return [
+            row for row in await self.rows()
+            if row["recipient_type"] == "merchant" and row["channel"] == "email"
+        ]
 
     def call(self, path: str, *requests: dict) -> list[tuple[int, dict | None]]:
         """Each request has method, actor (a role, an id or None), token and body."""
@@ -90,34 +100,29 @@ CANCEL = 'await move("o1", "CANCELLED"); await wakeDispatcher(pool); await dispa
 
 
 async def test_only_admin_and_write_and_the_email_of_who_turned_it_on(tenant, gateway) -> None:
-    await tenant.turn_on_email("write")
-    await tenant.turn_on_email("read")
+    await tenant.turn_on_email("write", "read")
     # The buyer has no contact and the merchant has no channel of its own.
     await tenant.order("o1")
     tenant.run(CANCEL)
-    sent = {(item["recipient"]["id"], item["channel"]): item for item in gateway.deliveries}
-    admin, write = tenant.users["admin"], tenant.users["write"]
-    assert set(sent) == {(admin, "in_app"), (write, "in_app"), (write, "email")}
-    assert len(gateway.deliveries) == 3
+    [item] = gateway.deliveries
+    assert item["channel"] == "email"
     validator = Draft202012Validator(
         {"$ref": "#/components/schemas/DeliveryRequest", "components": CONTRACT["components"]}
     )
-    for item in gateway.deliveries:
-        validator.validate(item)
-        assert item["event_type"] == "order.cancelled"
-        assert "R-o1" in item["content"]["body"] and "Rappi" in item["content"]["body"]
-        assert "action_url" not in item["content"]
-    assert sent[(write, "email")]["recipient"] == {
-        "kind": "merchant", "id": write, "email": "write@shop.example",
+    validator.validate(item)
+    assert item["event_type"] == "order.cancelled"
+    assert "R-o1" in item["content"]["body"] and "Rappi" in item["content"]["body"]
+    assert "action_url" not in item["content"]
+    assert item["recipient"] == {
+        "kind": "merchant", "id": tenant.users["write"], "email": "write@shop.example",
     }
-    assert sent[(admin, "in_app")]["recipient"] == {"kind": "merchant", "id": admin}
     assert PLATFORM_EMAIL == "platform-email"
-    merchants = [row for row in await tenant.rows() if row["recipient_type"] == "merchant"]
-    assert {row["status"] for row in merchants} == {"sent"}
-    assert all("write@" not in (row["destination_masked"] or "") for row in merchants)
+    [email] = await tenant.emails()
+    assert email["status"] == "sent" and "write@" not in email["destination_masked"]
 
 
 async def test_a_new_order_is_told_and_a_change_of_state_is_not(tenant, gateway) -> None:
+    await tenant.turn_on_email("admin", "write")
     await tenant.order("o1", email=BUYER)
     tenant.run("""
 const { insertOrderEvent } = await load("services/notifications/events.ts");
@@ -138,28 +143,27 @@ emit(1);""")
 
 
 async def test_the_role_is_checked_before_each_attempt(tenant, gateway) -> None:
+    await tenant.turn_on_email("admin", "write")
     await tenant.order("o1")
     tenant.run(CANCEL, gateway_url=GATEWAY_DOWN)
     await tenant.connection.execute("UPDATE panel_user SET role = 'read' WHERE role = 'admin'")
     await tenant.connection.execute("DELETE FROM panel_user WHERE role = 'write'")
     await tenant.advance(10)
     tenant.run("await dispatch(); emit(1);")
-    merchants = [row for row in await tenant.rows() if row["recipient_type"] == "merchant"]
-    assert [(row["status"], row["reason"]) for row in merchants] == [
+    assert [(row["status"], row["reason"]) for row in await tenant.emails()] == [
         ("failed", "RECIPIENT_REVOKED")
     ] * 2
     assert gateway.deliveries == []
 
 
 async def test_a_revoked_user_gets_no_notices_and_has_no_permissions(tenant, gateway) -> None:
-    await tenant.turn_on_email("write")
+    await tenant.turn_on_email("admin", "write")
     await tenant.order("o1")
     tenant.run(CANCEL, gateway_url=GATEWAY_DOWN)
     await tenant.connection.execute("UPDATE panel_user SET revoked_at = now() WHERE role = 'write'")
     await tenant.advance(10)
     tenant.run("await dispatch(); emit(1);")
-    merchants = [row for row in await tenant.rows() if row["recipient_type"] == "merchant"]
-    revoked = [row for row in merchants if row["recipient_id"] == tenant.users["write"]]
+    revoked = [row for row in await tenant.emails() if row["recipient_id"] == tenant.users["write"]]
     assert revoked and {(row["status"], row["reason"]) for row in revoked} == {
         ("failed", "RECIPIENT_REVOKED")
     }
@@ -181,6 +185,7 @@ async def test_a_temporary_password_has_to_be_changed_first(tenant) -> None:
 
 
 async def test_failures_are_grouped_and_have_no_data_of_the_buyer(tenant, gateway) -> None:
+    await tenant.turn_on_email("admin", "write")
     later = {**FAILURE, "window_start": "2026-01-01T11:00:00Z"}
     answers = tenant.call(
         "ingestion-failures",

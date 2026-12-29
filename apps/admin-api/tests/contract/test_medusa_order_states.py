@@ -80,7 +80,7 @@ const client = {{
       transitions.push({{ catalog_version: params[0], from_code: params[1], to_code: params[2] }});
       return {{ rows: [] }};
     }}
-    return {{ rows: [] }};
+    return pool.query(sql, params);
   }},
   release() {{}},
 }};

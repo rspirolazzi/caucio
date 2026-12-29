@@ -9,6 +9,11 @@ from pydantic import SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
+def _origin(address: str) -> str:
+    url = urlsplit(address)
+    return f"{url.scheme}://{url.netloc}".lower() if url.netloc else ""
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_file=".env",
@@ -88,6 +93,10 @@ class Settings(BaseSettings):
     # Only when it is not https://{tracking_host}, for example without TLS in development.
     tracking_base_url: str = ""
     tracking_page_internal_url: str = "http://tracking-page:8080"
+    user_panel_host: str = ""
+    # Only when it is not https://{user_panel_host}. The tenants check the Origin against it.
+    user_panel_base_url: str = ""
+    user_panel_internal_url: str = "http://user-panel:8080"
 
     platform_domain: str = "localhost"
     webhooks_host: str = ""
@@ -120,6 +129,9 @@ class Settings(BaseSettings):
             raise ValueError("ADMIN_PANEL_BASE_URL must be https unless APP_ENV=local")
         if not self.operator_mfa_keys:
             raise ValueError("OPERATOR_MFA_ENCRYPTION_KEY is required unless APP_ENV=local")
+        # Without a host the panel is not published, so there is no address to check.
+        if self.user_panel_origin and not self.user_panel_origin.startswith("https://"):
+            raise ValueError("USER_PANEL_BASE_URL must be https unless APP_ENV=local")
         return self
 
     @property
@@ -135,8 +147,7 @@ class Settings(BaseSettings):
     @property
     def admin_panel_origin(self) -> str:
         """As the browser sends it in `Origin`. Empty when there is no panel."""
-        url = urlsplit(self.admin_panel_base_url)
-        return f"{url.scheme}://{url.netloc}".lower() if url.netloc else ""
+        return _origin(self.admin_panel_base_url)
 
     @property
     def admin_panel_uses_https(self) -> bool:
@@ -160,6 +171,13 @@ class Settings(BaseSettings):
         """Empty while there is no tracking page: the messages then carry no link."""
         default = f"https://{self.tracking_host}" if self.tracking_host else ""
         return (self.tracking_base_url or default).rstrip("/")
+
+    @property
+    def user_panel_origin(self) -> str:
+        """Empty while the user panel is not published."""
+        if not self.user_panel_host:
+            return ""
+        return _origin(self.user_panel_base_url or f"https://{self.user_panel_host}")
 
     @property
     def n8n_webhook_base(self) -> str:

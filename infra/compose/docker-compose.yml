@@ -191,6 +191,21 @@ services:
       timeout: 5s
       retries: 6
 
+  # Without published ports: Traefik serves it in USER_PANEL_HOST, next to the API of each tenant.
+  user-panel:
+    profiles: ["integrations"]
+    build:
+      context: ../../apps/user-panel
+      dockerfile: Dockerfile
+    environment:
+      SUPPORT_CONTACT: ${SUPPORT_CONTACT:-}
+    networks: [platform]
+    healthcheck:
+      test: ["CMD-SHELL", "wget --no-verbose --tries=1 --spider http://127.0.0.1:8080/config.json || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+
   # Without published ports: Traefik serves it in ADMIN_PANEL_HOST, next to its API.
   admin-panel:
     profiles: ["integrations"]

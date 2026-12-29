@@ -1,6 +1,6 @@
 # Documento Técnico — Plataforma Omnicanal
 
-**Versión:** 1.4
+**Versión:** 1.5
 **Estado:** Vigente
 **Depende de:** `.specify/memory/constitution.md` v1.5.0
 
@@ -19,7 +19,7 @@
 | PostgreSQL | Persistencia | 1 servidor plataforma + 1 servidor tenants (1 DB por cliente) |
 | Redis | Colas, cache, event bus | 1 servidor, DB index por tenant |
 | Novu | Notificaciones multicanal | Global |
-| Expo | Panel Usuario (Web/Android/iOS) | 1 app compartida, N organizaciones lógicas |
+| Expo | Panel Usuario (web y Android; iOS sin validar) | 1 app compartida, N organizaciones lógicas |
 
 ---
 
@@ -29,6 +29,8 @@
 └─────────────────────────────────────────────────────────────┘
 │
 ├── admin.tuempresa.com → Panel Admin (FastAPI + Next.js)
+├── app.tuempresa.com → Panel Usuario (1 app para todos)
+│ └─ /api/{comercio} → /panel del Medusa de ese comercio
 ├── clienteA.tuempresa.com → Medusa Admin (frontend compartido)
 │ └─ /api → Medusa backend A
 ├── clienteB.tuempresa.com → Medusa Admin (mismo frontend)
@@ -37,7 +39,7 @@
 
 Contenedores:
 [Global] proxy, admin-fastapi, admin-next, convoy (api+worker+scheduler+socket),
-n8n, keygate, novu (api+worker+ws+dashboard), tracking-page, medusa-admin-frontend (1 solo)
+n8n, keygate, novu (api+worker+ws+dashboard), tracking-page, user-panel, medusa-admin-frontend (1 solo)
 [Global] postgres-plataforma → DBs: convoy, n8n, keygate
 [Global] mongodb y redis propios de novu
 [Global] postgres-tenants → DBs: medusa_a, medusa_b, medusa_c, medusa_d, medusa_e
@@ -54,6 +56,7 @@ n8n, keygate, novu (api+worker+ws+dashboard), tracking-page, medusa-admin-fronte
 | Keygate | 50–100 MB |
 | Novu (4 servicios, MongoDB y Redis) | 1.7–2.4 GB |
 | Página de seguimiento (nginx) | 10 MB |
+| Panel Usuario web (nginx) | 10 MB |
 | n8n (modo normal) | 300–500 MB |
 | Panel Admin (FastAPI + Next.js) | 250–400 MB |
 | Medusa backend × 5 | 1.25–2 GB |
@@ -159,7 +162,8 @@ creada, liberar namespace/contenedor y marcar `provisioning_failed`. Usar un
   Medusa del tenant, que resuelve los canales antes de enviar.
 - El consumidor final recibe WebSocket/SMS/email/Telegram según lo que el
   comerciante configure en su Panel Usuario.
-- El comerciante recibe notificaciones por Expo y/o email.
+- El comerciante recibe sus avisos en el Panel Usuario, desde su propia base y sin pasar por Novu, y por
+  email si lo activa.
 - El Medusa del tenant guarda cada evento junto con el cambio de estado y despacha los avisos por el
   gateway de `admin-api`. Solo el gateway conoce la clave de Novu.
 - Novu guarda sus datos y las credenciales cifradas en **MongoDB**; no usa el PostgreSQL de la
@@ -253,7 +257,7 @@ referencias.
 
 La implementación de referencia del alta de tenants vive en `apps/admin-api` (FastAPI + worker
 Celery) y `apps/medusa-tenant` (imagen Medusa por tenant). La interfaz está en `apps/admin-panel`
-(sección 13.5). El Panel Usuario Expo no está implementado.
+(sección 13.5). El Panel Usuario está en `apps/user-panel` (sección 17).
 
 ### 13.1 API, worker y estado
 
@@ -384,7 +388,7 @@ inglés.
 
 El catálogo de estados vive en el Medusa de cada tenant y está versionado. La versión 1 contiene los
 siete estados canónicos y se crea en `Migration20260101000002.ts`; las versiones custom se crean en
-el provisioning o desde la API administrativa. Cada pedido queda fijado a la versión vigente al
+el provisioning, desde la API administrativa o desde el Panel Usuario. Cada pedido queda fijado a la versión vigente al
 crearse y conserva estado e historial aunque el catálogo cambie.
 
 Las transiciones se validan contra las aristas de la versión del pedido, con bloqueo de fila y
@@ -432,3 +436,25 @@ canales y sincroniza las rutas.
 
 Los contratos están en [`specs/005-license-suspension/contracts`](../specs/005-license-suspension/contracts)
 y la operación en [`docs/runbooks/license-suspension.md`](runbooks/license-suspension.md).
+
+## 17. Panel Usuario (SPEC-006)
+
+`apps/user-panel` es una sola aplicación Expo para la web y Android. No hay una API central: habla con el Medusa de cada
+comercio, en `/api/{comercio}/` del mismo dominio, y Traefik solo publica `/panel` de ese contenedor.
+
+- **Ingreso**: comercio, correo y contraseña. La sesión es opaca, dura 30 días o 7 sin uso, y se guarda como hash. En la web
+  viaja en una cookie que JavaScript no lee, limitada a ese comercio; en Android, en el almacenamiento protegido. Cinco
+  fallos bloquean la cuenta 15 minutos.
+- **Permisos**: cada operación declara su rol mínimo en el
+  [contrato](../specs/007-user-panel/contracts/user-panel.openapi.yaml) y se lee la cuenta en cada solicitud, así que un cambio
+  de rol o una baja valen en el momento. Una prueba recorre las 31 operaciones.
+- **Actualización**: consulta cada 3 segundos y recibe `304` si nada cambió.
+- **Pedidos**: el canal avanza un pedido pero nunca lo hace retroceder ni reabre uno cerrado; la diferencia queda en
+  `channel_status`. Un cambio de estado lleva el estado que veía la persona y una clave, para no pisar a otra ni repetirse.
+- **Avisos**: se guardan en la misma transacción que el hecho, y no dependen de Novu.
+- **Datos personales**: en el equipo quedan solo el comercio y, en Android, la sesión. Lo que se busca viaja en un
+  encabezado, porque las direcciones se registran.
+- **Registro**: `panel_activity`, en la base del comercio, guarda ingresos y cambios sin datos personales.
+
+La operación está en [`docs/runbooks/user-panel.md`](runbooks/user-panel.md) y las decisiones en
+[`specs/007-user-panel/research.md`](../specs/007-user-panel/research.md).

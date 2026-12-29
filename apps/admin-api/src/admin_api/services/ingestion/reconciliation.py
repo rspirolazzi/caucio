@@ -16,7 +16,12 @@ from admin_api.domain.provisioning import (
     ResourceType,
 )
 from admin_api.domain.tenant import Tenant, TenantStatus
-from admin_api.integrations.protocols import ExternalRef, IntegrationError, ProvisioningContext
+from admin_api.integrations.protocols import (
+    ExternalRef,
+    IntegrationError,
+    ProvisioningContext,
+    medusa_internal_url,
+)
 from admin_api.services.channels.queries import unfinished_changes
 from admin_api.services.ingestion.channel_profiles import get_channel_profile
 from admin_api.services.ingestion.source_config import (
@@ -56,6 +61,9 @@ def tenant_context(tenant: Tenant, attempt: ProvisioningAttempt) -> Provisioning
         channels=tuple(channel.channel for channel in tenant.channels),
         platform_domain="",
     )
+
+
+PUBLISHED = {TenantStatus.ACTIVE, TenantStatus.SUSPENDED}
 
 
 async def _read_secret(
@@ -99,6 +107,11 @@ async def reconcile_routes(
             await stack.traefik.delete_route(config.route_name)
         changed += 1
     await sync_tracking_route(session, tenant=tenant, stack=stack)
+    if tenant.status in PUBLISHED:
+        # Also while suspended, so that the application can explain it.
+        await stack.traefik.upsert_user_panel_route(
+            tenant_slug=tenant.slug, upstream_url=medusa_internal_url(tenant.slug)
+        )
     return changed
 
 
@@ -325,7 +338,7 @@ async def reconcile_active_tenants(
     session: AsyncSession, *, stack: Any, settings: Settings
 ) -> list[str]:
     await stack.traefik.upsert_tracking_page_route()
-    result = await session.execute(select(Tenant.id).where(Tenant.status == TenantStatus.ACTIVE))
+    result = await session.execute(select(Tenant.id).where(Tenant.status.in_(PUBLISHED)))
     ids: list[str] = []
     for tenant_id in result.scalars().all():
         await reconcile_tenant_ingestion(

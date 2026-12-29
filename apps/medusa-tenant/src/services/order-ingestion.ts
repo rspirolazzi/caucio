@@ -6,8 +6,11 @@ import {
   OrderStateTransitionError,
 } from "./order-state-types"
 import {
+  advances,
   applyTransitionWithClient,
   insertCreationHistory,
+  loadFlow,
+  translateStatus,
   withTransaction,
   type OrderRow,
 } from "./order-state-transitions"
@@ -53,6 +56,8 @@ export interface IngestedOrderResult {
   created: boolean
   updated: boolean
   status: string | null
+  /** Whether the order is in the state that the channel reported. */
+  status_applied: boolean
   raw_status: string
   mapping_alert_id: string | null
   state_catalog_version: number
@@ -78,11 +83,19 @@ interface ExistingOrderRow {
 }
 
 function itemRows(payload: IngestedOrderPayload): Array<Record<string, unknown>> {
-  return (payload.items ?? []).map((item) => ({
+  return (payload.items ?? []).map((item, position) => ({
     title: item.title || "Order item",
     quantity: Math.max(1, Number(item.quantity || 1)),
     unit_price: Number(item.unit_price ?? 0),
-    metadata: { external_item_id: item.external_item_id, sku: item.sku ?? null },
+    metadata: {
+      external_item_id: item.external_item_id,
+      sku: item.sku ?? null,
+      // Saved together, they have the same time and ids without order.
+      position,
+      options: item.options ?? null,
+      // The Order module does not accept an item without a price.
+      price_missing: item.unit_price === undefined || item.unit_price === null,
+    },
   }))
 }
 
@@ -137,27 +150,6 @@ function requestedStatus(payload: IngestedOrderPayload): string | null {
   return payload.status ?? null
 }
 
-async function assertEdge(
-  pool: Pool | PoolClient,
-  catalogVersion: number,
-  fromStatus: string,
-  toStatus: string
-): Promise<void> {
-  const result = await pool.query(
-    `SELECT 1 FROM order_state_transition
-      WHERE catalog_version = $1 AND from_code = $2 AND to_code = $3
-      LIMIT 1`,
-    [catalogVersion, fromStatus, toStatus]
-  )
-  if (!result.rows[0]) {
-    throw new OrderStateTransitionError(
-      422,
-      "INVALID_STATE_TRANSITION",
-      `Transition ${fromStatus} -> ${toStatus} is not allowed by the order catalog`
-    )
-  }
-}
-
 async function updateOrderFields(
   client: PoolClient,
   orderId: string,
@@ -166,18 +158,19 @@ async function updateOrderFields(
     created: boolean
     activeVersion: number
     mappingVersion: string | null
+    channelStatus: string | null
   }
 ): Promise<void> {
-  const currency = (payload.currency || "usd").toUpperCase()
+  // Some events only tell the status: what they do not have keeps its value.
   await client.query(
     `UPDATE "order"
         SET channel = $1,
             external_order_id = $2,
-            external_total = $3,
-            external_currency = $4,
-            external_customer = $5::jsonb,
-            external_created_at = $6,
-            external_updated_at = $7,
+            external_total = COALESCE($3, external_total),
+            external_currency = COALESCE($4, external_currency),
+            external_customer = COALESCE($5::jsonb, external_customer),
+            external_created_at = COALESCE($6, external_created_at),
+            external_updated_at = COALESCE($7, external_updated_at),
             canonical_status = CASE WHEN $8::boolean THEN 'CREATED' ELSE canonical_status END,
             state_catalog_version = CASE WHEN $8::boolean THEN $9 ELSE state_catalog_version END,
             raw_status = $10,
@@ -185,14 +178,20 @@ async function updateOrderFields(
             last_event_id = $12,
             mapping_version = $13,
             metadata = COALESCE(metadata, '{}'::jsonb) || $14::jsonb,
+            channel_status = $16::varchar,
+            channel_moved_after_close = CASE
+              WHEN $16::varchar = canonical_status THEN false
+              WHEN canonical_status IN ('CANCELLED', 'FAILED')
+                AND $16::varchar IS DISTINCT FROM channel_status AND $16::varchar IS NOT NULL THEN true
+              ELSE channel_moved_after_close END,
             updated_at = NOW()
       WHERE id = $15`,
     [
       payload.channel,
       payload.external_order_id,
       payload.total ?? null,
-      currency,
-      JSON.stringify(payload.customer ?? null),
+      payload.currency?.toUpperCase() || null,
+      payload.customer ? JSON.stringify(payload.customer) : null,
       payload.created_at ?? null,
       payload.updated_at ?? null,
       options.created,
@@ -203,6 +202,7 @@ async function updateOrderFields(
       options.mappingVersion,
       JSON.stringify({ event_id: payload.event_id }),
       orderId,
+      options.channelStatus,
     ]
   )
 }
@@ -210,9 +210,8 @@ async function updateOrderFields(
 /**
  * Create/update the Medusa core order with the Order module and then apply the
  * channel-specific, catalog-versioned state transitions and append-only
- * history. The first event is validated against the active catalog before the
- * core order is created, so an unreachable first status never leaves a partial
- * order behind.
+ * history. A status that the catalog does not have is rejected before anything
+ * is written, so it never leaves a partial order behind.
  */
 export async function upsertIngestedOrder(
   orderService: any,
@@ -227,30 +226,16 @@ export async function upsertIngestedOrder(
     [payload.channel, payload.external_order_id]
   )
   const existingRow = existing.rows[0] as ExistingOrderRow | undefined
-  const targetStatus = requestedStatus(payload)
   const activeVersion = existingRow
     ? Number(existingRow.state_catalog_version ?? 1)
     : await getActiveVersion(pool)
+  const reported = requestedStatus(payload)
+  // The version of an order never changes, so this can be read without locking it.
+  const flow = reported ? await loadFlow(pool, activeVersion) : []
+  const targetStatus = reported ? translateStatus(flow, reported) : null
 
-  if (!existingRow) {
-    if (targetStatus && targetStatus !== "CREATED") {
-      await assertEdge(pool, activeVersion, "CREATED", targetStatus)
-    }
-  } else if (
-    targetStatus &&
-    targetStatus !== (existingRow.canonical_status ?? "CREATED")
-  ) {
-    await assertEdge(
-      pool,
-      activeVersion,
-      existingRow.canonical_status ?? "CREATED",
-      targetStatus
-    )
-  }
-
-  const currency = (payload.currency || "usd").toUpperCase()
-  const medusaCurrency = currency.toLowerCase()
-  const customer = payload.customer ?? null
+  // The Order module requires one. `external_currency` stays empty if nobody informed it.
+  const medusaCurrency = (payload.currency || "usd").toLowerCase()
   const items = itemRows(payload)
   let orderId: string
   let created = false
@@ -301,6 +286,7 @@ export async function upsertIngestedOrder(
         created,
         activeVersion,
         mappingVersion,
+        channelStatus: targetStatus,
       })
       await attachConsumer(client, {
         id: orderId,
@@ -319,14 +305,14 @@ export async function upsertIngestedOrder(
           { channel: payload.channel, eventId: payload.event_id }
         )
       }
-      if (targetStatus) {
+      // Decided with the order locked: a person could have changed it meanwhile.
+      const currentStatus = created ? "CREATED" : locked.canonical_status ?? "CREATED"
+      if (targetStatus && advances(flow, currentStatus, targetStatus)) {
         await applyTransitionWithClient(
           client,
           {
             id: orderId,
-            canonical_status: created
-              ? "CREATED"
-              : locked.canonical_status ?? "CREATED",
+            canonical_status: currentStatus,
             state_catalog_version: created
               ? activeVersion
               : locked.state_catalog_version,
@@ -337,6 +323,7 @@ export async function upsertIngestedOrder(
             actor: { type: "system", id: "system" },
             channel: payload.channel,
             eventId: payload.event_id,
+            skipsSteps: true,
           }
         )
       }
@@ -390,6 +377,7 @@ export async function upsertIngestedOrder(
     created,
     updated: !created,
     status: canonicalStatus,
+    status_applied: targetStatus !== null && canonicalStatus === targetStatus,
     raw_status: payload.raw_status,
     mapping_alert_id: alertId,
     state_catalog_version: Number(order?.state_catalog_version ?? activeVersion),

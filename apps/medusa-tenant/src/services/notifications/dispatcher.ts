@@ -132,19 +132,15 @@ async function createDelivery(
   )
 }
 
-/** Always the inbox and, for whoever turned it on, the email. */
+/** Only the email of whoever turned it on. The application has its own notices: see `events.ts`. */
 async function notifyMerchants(client: PoolClient, event: EventRow): Promise<void> {
   if (event.type === "order.status_changed") return
   for (const { id, email } of await loadMerchantRecipients(client)) {
-    const recipient = { type: "merchant", id } as const
-    await createDelivery(client, event, recipient, { channel: "in_app", status: "pending" })
-    if (email) {
-      await createDelivery(client, event, recipient, {
-        channel: "email",
-        status: "pending",
-        destination: maskDestination("email", email),
-      })
-    }
+    await createDelivery(client, event, { type: "merchant", id }, {
+      channel: "email",
+      status: "pending",
+      destination: maskDestination("email", email),
+    })
   }
 }
 

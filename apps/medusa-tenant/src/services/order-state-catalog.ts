@@ -6,11 +6,12 @@ import {
   type CatalogVersionSummary,
   type CreateCatalogVersionRequest,
   type OrderStateCatalog,
+  type CustomStateChange,
   type StateChange,
   type StateDefinition,
   type StateTransition,
 } from "./order-state-types"
-import { buildEdges } from "./order-state-transitions"
+import { buildEdges, withTransaction } from "./order-state-transitions"
 
 const RESERVED_CODES = new Set(["CREATED", "CANCELLED", "FAILED"])
 const CODE_PATTERN = /^[A-Z][A-Z0-9_]*$/
@@ -177,7 +178,7 @@ export async function listVersions(pool: Pool): Promise<CatalogVersionList> {
 }
 
 function makeDefinition(
-  change: StateChange,
+  change: CustomStateChange,
   position: number,
   isTerminal: boolean,
   replacesCode: string | null
@@ -193,6 +194,33 @@ function makeDefinition(
   }
 }
 
+/** Takes a custom state out, and returns the original that it had replaced. */
+function removeState(definitions: DefinitionRow[], code: string): void {
+  const index = definitions.findIndex((row) => row.code === code)
+  if (index < 0 || definitions[index].kind !== "custom") {
+    throw new OrderStateCatalogError(
+      422,
+      "INVALID_STATE_CATALOG",
+      "Only a custom state of the catalog can be removed"
+    )
+  }
+  const { replaces_code: original, is_terminal, sort_order } = definitions[index]
+  const restored: DefinitionRow[] = original
+    ? [
+        {
+          code: original,
+          label_key: `order.status.${original.toLowerCase()}`,
+          label: null,
+          kind: "canonical",
+          is_terminal,
+          sort_order,
+          replaces_code: null,
+        },
+      ]
+    : []
+  definitions.splice(index, 1, ...restored)
+}
+
 export function applyChanges(
   baseDefinitions: DefinitionRow[],
   changes: StateChange[]
@@ -201,6 +229,10 @@ export function applyChanges(
   const labelsSeen = new Set<string>()
 
   for (const change of changes) {
+    if (change.action === "remove") {
+      removeState(definitions, change.code)
+      continue
+    }
     if (!change.code || change.code.length > 64 || !CODE_PATTERN.test(change.code)) {
       throw new OrderStateCatalogError(
         422,
@@ -312,11 +344,37 @@ export function applyChanges(
   }))
 }
 
-export async function createCatalogVersion(
-  pool: Pool,
-  request: CreateCatalogVersionRequest,
-  createdBy: string
-): Promise<{ catalog: OrderStateCatalog; created: boolean }> {
+/**
+ * The code of the next state that a person adds, who only writes a name. A number is never used
+ * twice, because the orders of an older version keep its states.
+ */
+export async function nextStateCode(client: PoolClient | Pool): Promise<string> {
+  const result = await client.query(
+    `SELECT COALESCE(MAX(substring(code FROM '^CUSTOM_([0-9]{1,9})$')::int), 0) + 1 AS next
+       FROM order_state_definition`
+  )
+  return `CUSTOM_${result.rows[0].next}`
+}
+
+const versionConflict = () =>
+  new OrderStateCatalogError(
+    409,
+    "STATE_CATALOG_VERSION_CONFLICT",
+    "base_version is not the active catalog version"
+  )
+
+/** How the active version would be, without saving anything. */
+export async function previewCatalog(
+  client: PoolClient | Pool,
+  baseVersion: number,
+  changes: StateChange[]
+): Promise<StateDefinition[]> {
+  if ((await getActiveVersion(client)) !== baseVersion) throw versionConflict()
+  const definitions = applyChanges(await loadDefinitions(client, baseVersion), changes)
+  return definitions.map((definition, index) => toStateDefinition(definition, index + 1))
+}
+
+function checkRequest(request: CreateCatalogVersionRequest): void {
   if (!request.client_request_id || request.client_request_id.length > 128) {
     throw new OrderStateCatalogError(
       422,
@@ -338,90 +396,100 @@ export async function createCatalogVersion(
       "notes must be at most 1000 characters"
     )
   }
-  const client = await pool.connect()
-  try {
-    await client.query("BEGIN")
-    const replay = await client.query(
-      `SELECT * FROM order_state_catalog_version
-        WHERE client_request_id = $1 LIMIT 1`,
-      [request.client_request_id]
-    )
-    if (replay.rows[0]) {
-      await client.query("COMMIT")
-      return {
-        catalog: await catalogFromVersion(pool, replay.rows[0] as VersionRow),
-        created: false,
-      }
-    }
+}
 
-    const activeResult = await client.query(
-      `SELECT * FROM order_state_catalog_version WHERE is_active FOR UPDATE`
+export async function createCatalogVersion(
+  pool: Pool,
+  request: CreateCatalogVersionRequest,
+  createdBy: string
+): Promise<{ catalog: OrderStateCatalog; created: boolean }> {
+  checkRequest(request)
+  return withTransaction(pool, async (client) => {
+    const active = await lockActiveVersion(client)
+    return (
+      (await findRequest(client, request.client_request_id)) ??
+      (await saveVersion(client, active, request, createdBy))
     )
-    const active = activeResult.rows[0] as VersionRow | undefined
-    if (!active || active.version !== request.base_version) {
-      throw new OrderStateCatalogError(
-        409,
-        "STATE_CATALOG_VERSION_CONFLICT",
-        "base_version is not the active catalog version"
-      )
-    }
+  })
+}
 
-    const baseDefinitions = await loadDefinitions(client, active.version)
-    const definitions = applyChanges(baseDefinitions, request.states ?? [])
-    if (!definitions.some((row) => row.code === "CREATED")) {
-      throw new OrderStateCatalogError(
-        422,
-        "INVALID_STATE_CATALOG",
-        "The new catalog must include CREATED"
-      )
-    }
-    const stateDefinitions = definitions.map((definition, index) =>
-      toStateDefinition(definition, index + 1)
-    )
-    const transitions = buildEdges(stateDefinitions)
-    const nextResult = await client.query(
-      `SELECT COALESCE(MAX(version), 0) + 1 AS next FROM order_state_catalog_version`
-    )
-    const version = Number(nextResult.rows[0].next)
+/** Null if another person has just saved a version. Whoever comes later waits here. */
+export async function lockActiveVersion(client: PoolClient): Promise<number | null> {
+  const result = await client.query(
+    `SELECT version FROM order_state_catalog_version WHERE is_active FOR UPDATE`
+  )
+  return result.rows[0]?.version ?? null
+}
 
-    await client.query(`UPDATE order_state_catalog_version SET is_active = false WHERE is_active`)
-    await client.query(
-      `INSERT INTO order_state_catalog_version
-         (version, base_version, is_active, source, client_request_id, created_by, notes)
-       VALUES ($1, $2, true, 'custom', $3, $4, $5)`,
-      [version, active.version, request.client_request_id, createdBy, request.notes ?? null]
+/** The version of a request that was already saved. It is only certain with the lock. */
+export async function findRequest(
+  client: PoolClient,
+  requestId: string
+): Promise<{ catalog: OrderStateCatalog; created: false } | null> {
+  const replay = await client.query(
+    `SELECT * FROM order_state_catalog_version WHERE client_request_id = $1 LIMIT 1`,
+    [requestId]
+  )
+  const version = replay.rows[0] as VersionRow | undefined
+  return version ? { catalog: await catalogFromVersion(client, version), created: false } : null
+}
+
+/** Inside of a transaction with the lock of the active version. */
+export async function saveVersion(
+  client: PoolClient,
+  active: number | null,
+  request: CreateCatalogVersionRequest,
+  createdBy: string
+): Promise<{ catalog: OrderStateCatalog; created: true }> {
+  if (!active || active !== request.base_version) throw versionConflict()
+  const baseDefinitions = await loadDefinitions(client, active)
+  const definitions = applyChanges(baseDefinitions, request.states ?? [])
+  if (!definitions.some((row) => row.code === "CREATED")) {
+    throw new OrderStateCatalogError(
+      422,
+      "INVALID_STATE_CATALOG",
+      "The new catalog must include CREATED"
     )
-    for (const definition of definitions) {
-      await client.query(
-        `INSERT INTO order_state_definition
-           (catalog_version, code, label_key, label, kind, is_terminal, sort_order, replaces_code)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-        [
-          version,
-          definition.code,
-          definition.label_key,
-          definition.label,
-          definition.kind,
-          definition.is_terminal,
-          definition.sort_order,
-          definition.replaces_code,
-        ]
-      )
-    }
-    for (const edge of transitions) {
-      await client.query(
-        `INSERT INTO order_state_transition (catalog_version, from_code, to_code)
-         VALUES ($1, $2, $3)`,
-        [version, edge.from, edge.to]
-      )
-    }
-    await client.query("COMMIT")
-    const catalog = await getCatalog(pool, version)
-    return { catalog, created: true }
-  } catch (error) {
-    await client.query("ROLLBACK")
-    throw error
-  } finally {
-    client.release()
   }
+  const stateDefinitions = definitions.map((definition, index) =>
+    toStateDefinition(definition, index + 1)
+  )
+  const transitions = buildEdges(stateDefinitions)
+  const nextResult = await client.query(
+    `SELECT COALESCE(MAX(version), 0) + 1 AS next FROM order_state_catalog_version`
+  )
+  const version = Number(nextResult.rows[0].next)
+
+  await client.query(`UPDATE order_state_catalog_version SET is_active = false WHERE is_active`)
+  await client.query(
+    `INSERT INTO order_state_catalog_version
+       (version, base_version, is_active, source, client_request_id, created_by, notes)
+     VALUES ($1, $2, true, 'custom', $3, $4, $5)`,
+    [version, active, request.client_request_id, createdBy, request.notes ?? null]
+  )
+  for (const definition of definitions) {
+    await client.query(
+      `INSERT INTO order_state_definition
+         (catalog_version, code, label_key, label, kind, is_terminal, sort_order, replaces_code)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+      [
+        version,
+        definition.code,
+        definition.label_key,
+        definition.label,
+        definition.kind,
+        definition.is_terminal,
+        definition.sort_order,
+        definition.replaces_code,
+      ]
+    )
+  }
+  for (const edge of transitions) {
+    await client.query(
+      `INSERT INTO order_state_transition (catalog_version, from_code, to_code)
+       VALUES ($1, $2, $3)`,
+      [version, edge.from, edge.to]
+    )
+  }
+  return { catalog: await catalogFromVersion(client, await findVersion(client, version)), created: true }
 }

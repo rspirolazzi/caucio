@@ -12,8 +12,8 @@ MIGRATIONS = ROOT / "apps" / "medusa-tenant" / "src" / "migrations"
 
 # Only the columns of Medusa's own tables that the tenant migrations touch.
 MEDUSA_TABLES = """
-CREATE TABLE "order" (id text PRIMARY KEY, external_updated_at timestamptz, updated_at timestamptz,
-    metadata jsonb);
+CREATE TABLE "order" (id text PRIMARY KEY, external_updated_at timestamptz,
+    created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz, metadata jsonb);
 CREATE TABLE "user" (id text PRIMARY KEY);
 """
 
@@ -51,7 +51,7 @@ async def tenant_database(postgres_container):
         await connection.execute(
             """INSERT INTO "order" (id, channel, canonical_status) VALUES ('old', 'rappi', 'READY')"""
         )
-        for number in (2, 3, 4, 5):
+        for number in (2, 3, 4, 5, 6):
             for statement in tenant_statements(number):
                 await connection.execute(statement)
         yield connection, connection_url

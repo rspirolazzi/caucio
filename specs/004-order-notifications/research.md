@@ -101,6 +101,8 @@ consultados en esta fecha. No se probó contra una instancia; lo que requiere pr
 - **Credenciales**: la bandeja la provee Novu y no necesita credenciales del comerciante. Queda
   disponible desde el alta y el `admin` puede desactivarla. Esto precisa el alcance de "credenciales
   de bandeja en tiempo real" de la historia 2.
+- **Comerciante** (2026-12-29): su bandeja no usa Novu. La guarda su Medusa, así un aviso no se pierde si el
+  servicio de notificaciones no responde. Ver D6 en `specs/007-user-panel/research.md`.
 - **Alternativa**: un suscriptor por consumidor (el enlace de un pedido mostraría avisos de otros).
 
 ## D9. Enlace personal derivado
