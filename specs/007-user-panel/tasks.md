@@ -276,7 +276,7 @@ anteriores no cambian.
 - [X] T080 Ejecutar la sección 1 de `specs/007-user-panel/quickstart.md` completa y construir las imágenes de `infra/compose/docker-compose.yml`. Las suites de las SPEC anteriores no deben perder cobertura.
 - [X] T081 Auditar secretos y datos personales en `apps/medusa-tenant/src/api/panel/`, `apps/medusa-tenant/src/lib/panel-session.ts`, `apps/medusa-tenant/src/lib/panel-activity.ts` y `apps/user-panel/src/`: nada en registros, errores, actividad ni en el equipo (SC-007, SC-010).
 - [ ] T082 Ejecutar las secciones 2 a 8 de `specs/007-user-panel/quickstart.md` con servicios reales y con la APK en el emulador, incluido TalkBack. Medir SC-001 a SC-004 y comprobar SC-006, SC-008 y SC-009. Registrar la evidencia en `docs/runbooks/user-panel.md`. **Parcial**: falta Android para las historias 5 a 8 y TalkBack, por falta de memoria en el equipo. La evidencia y lo pendiente están en el runbook.
-- [ ] T083 Actualizar las imágenes y el Medusa de la demo local en `.local-secrets/demo/`, previa confirmación del operador, para que pueda probar el panel. Revisar secretos, hacer commit y abrir el PR a `main`, según la regla de entrega de `.specify/memory/constitution.md`. **Parcial**: commit y PR hechos; la demo espera la confirmación.
+- [X] T083 Actualizar las imágenes y el Medusa de la demo local en `.local-secrets/demo/`, previa confirmación del operador, para que pueda probar el panel. Revisar secretos, hacer commit y abrir el PR a `main`, según la regla de entrega de `.specify/memory/constitution.md`.
 
 ---
 
