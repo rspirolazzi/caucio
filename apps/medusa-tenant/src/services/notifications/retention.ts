@@ -1,4 +1,5 @@
 import type { Pool } from "pg"
+import { recordIngestionFailure } from "./events"
 
 const KEEP = "90 days"
 /** Small, so that a long backlog never holds many rows at once. */
@@ -67,8 +68,37 @@ async function clearContacts(pool: Pool): Promise<number> {
   return cleared.rowCount ?? 0
 }
 
+/**
+ * Forget the events whose order never arrived. The merchant is told, because the channel can have
+ * an order that is not here.
+ */
+async function deleteOrphanEvents(pool: Pool): Promise<number> {
+  const deleted = await pool.query<{ channel: string; orders: number }>(
+    `WITH deleted AS (
+       DELETE FROM channel_early_event
+        WHERE received_at < NOW() - interval '7 days'
+        RETURNING channel, external_order_id)
+     SELECT channel, count(DISTINCT external_order_id)::int AS orders FROM deleted GROUP BY channel`
+  )
+  let total = 0
+  for (const { channel, orders } of deleted.rows) {
+    total += orders
+    await recordIngestionFailure(pool, {
+      channel,
+      reason: "ORDER_NOT_RECEIVED",
+      count: orders,
+      windowStart: new Date(),
+    })
+  }
+  return total
+}
+
 export async function applyRetention(
   pool: Pool
-): Promise<{ events: number; contacts: number }> {
-  return { events: await deleteOldEvents(pool), contacts: await clearContacts(pool) }
+): Promise<{ events: number; contacts: number; orphans: number }> {
+  return {
+    events: await deleteOldEvents(pool),
+    contacts: await clearContacts(pool),
+    orphans: await deleteOrphanEvents(pool),
+  }
 }

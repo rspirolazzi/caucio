@@ -12,6 +12,7 @@ import { ApiError } from "@/lib/api/errors";
 import { useTenant } from "@/lib/api/provider";
 import { newKey } from "@/lib/new-key";
 import type { OrderDetail } from "@/lib/orders";
+import { RejectOrder } from "./reject-order";
 
 type State = OrderDetail["status"];
 /** What the person decided, looking at an order in `from`. */
@@ -36,6 +37,7 @@ export function OrderActions({ order, onRefresh }: OrderActionsProps) {
   const [confirming, setConfirming] = useState<Intent | null>(null);
   const [outcome, setOutcome] = useState<Outcome | null>(null);
   const [sending, setSending] = useState<string | null>(null);
+  const [cancellingThere, setCancellingThere] = useState(false);
   const [resting, setResting] = useState(false);
   // Two presses can come before the screen shows that it is sending.
   const busy = useRef(false);
@@ -113,10 +115,15 @@ export function OrderActions({ order, onRefresh }: OrderActionsProps) {
 
   const cancelling = confirming?.to.code === "CANCELLED";
   const notice = describeOutcome();
-  if (!order.next_states.length && !notice && !sending) return null;
+  // The channel is told by itself, and it is the one that admits a cancellation.
+  const connected = order.channel_options !== null;
+  const canCancel = Boolean(order.channel_options?.cancel);
+  const offers = order.next_states.length > 0 || canCancel;
+  const byHand = connected && order.channel === "pedidosya" && order.next_states.some(({ code }) => code === "DELIVERED");
+  if (!offers && !notice && !sending && !cancellingThere) return null;
   return (
     <View style={styles.actions}>
-      {order.next_states.length > 0 && (
+      {offers && (
         <>
           <View role="group" aria-label={t("actions.label")} style={styles.buttons}>
             {order.next_states.map((state) => (
@@ -130,11 +137,24 @@ export function OrderActions({ order, onRefresh }: OrderActionsProps) {
                 onPress={() => decide(state)}
               />
             ))}
+            {canCancel && (
+              <Button
+                variant="secondary"
+                label={t("actions.cancel")}
+                disabled={sending !== null || resting}
+                needsConnection
+                onPress={() => setCancellingThere(true)}
+              />
+            )}
           </View>
-          <Text variant="small">{t("actions.notTold", { channel })}</Text>
+          {!connected && <Text variant="small">{t("actions.notTold", { channel })}</Text>}
+          {byHand && <Text variant="small">{t("actions.deliveredByHand", { channel })}</Text>}
         </>
       )}
       {notice}
+      {cancellingThere && (
+        <RejectOrder order={order} kind="cancel" onClose={() => setCancellingThere(false)} />
+      )}
       {confirming && (
         <Dialog
           title={t(cancelling ? "actions.cancelTitle" : "actions.failTitle", { reference: order.reference })}

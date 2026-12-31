@@ -9,6 +9,7 @@ import { Text } from "@/components/text";
 import { t } from "@/i18n";
 import { isUnreachable } from "@/lib/api/connection";
 import { useTenant } from "@/lib/api/provider";
+import { expiringFirst } from "@/lib/channel-actions";
 import {
   countFilters,
   NO_FILTER,
@@ -48,7 +49,7 @@ function Orders({ filter, search, openId, visible }: OrderListProps & { search: 
       <ResourceList
         listRef={list}
         label={t("orders.title")}
-        items={items?.slice(waiting)}
+        items={items && expiringFirst(items.slice(waiting))}
         error={error}
         renderItem={(order) => (
           <OrderRow order={order} href={ordersHref(tenant, filter, order.id)} open={order.id === openId} />

@@ -11,6 +11,9 @@ import respx
 from admin_api.domain.channels import Channel
 from admin_api.integrations.n8n import N8nAdapter
 from admin_api.integrations.protocols import ExternalRef, ProvisioningContext
+from admin_api.services.ingestion.channel_profiles import TEST_FORMAT, get_channel_profile
+
+PROFILE = get_channel_profile(Channel.RAPPI, TEST_FORMAT)
 
 
 @pytest.mark.asyncio
@@ -81,6 +84,7 @@ async def test_n8n_workflow_uses_credential_and_parameterized_medusa_url() -> No
     workflow = await adapter.ensure_workflow(
         Channel.RAPPI,
         ctx,
+        profile=PROFILE,
         credential_ref=ExternalRef("credential-1"),
         parameters={"convoy_endpoint_secret": "endpoint-secret"},
     )

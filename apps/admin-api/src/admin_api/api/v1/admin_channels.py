@@ -36,7 +36,7 @@ Activity = Annotated[ActivityEntry, Depends(get_activity)]
 Operator = Annotated[OperatorPrincipal, Depends(get_operator)]
 
 
-def _accepted(change: ChannelChange, activity: ActivityEntry) -> ChannelChangeView:
+def accept_change(change: ChannelChange, activity: ActivityEntry) -> ChannelChangeView:
     activity.aim_at(ActivityTarget.CHANNEL, change.channel.value)
     activity.refer_to(ActivityReference.CHANNEL_CHANGE, change.id)
     # Also when the request is repeated: the first message may not have reached the queue.
@@ -73,7 +73,7 @@ async def add_channel_endpoint(
         actor=operator.subject,
         stack=stack,
     )
-    return _accepted(change, activity)
+    return accept_change(change, activity)
 
 
 @router.delete(
@@ -92,7 +92,7 @@ async def remove_channel_endpoint(
     change = await request_removal(
         session, tenant_id=tenant_id, channel=channel, actor=operator.subject
     )
-    return _accepted(change, activity)
+    return accept_change(change, activity)
 
 
 @router.get(
@@ -140,4 +140,4 @@ async def retry_channel_change_endpoint(
     change = await retry_change(
         session, tenant_id=tenant_id, change_id=change_id, actor=operator.subject
     )
-    return _accepted(change, activity)
+    return accept_change(change, activity)

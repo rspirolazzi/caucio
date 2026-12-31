@@ -183,6 +183,50 @@ paths:
         '404': {$ref: '#/components/responses/NotFound'}
         '409': {$ref: '#/components/responses/Conflict'}
         '422': {$ref: '#/components/responses/Invalid'}
+  /orders/{order_id}/channel-actions:
+    parameters:
+      - $ref: '#/components/parameters/order_id'
+    post:
+      operationId: decideWithChannel
+      summary: Aceptar, rechazar o cancelar un pedido de un canal conectado
+      description: Se responde antes de avisarle al canal. El resultado queda en `channel_action`.
+      x-minimum-role: write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ChannelDecision'}
+      responses:
+        '202':
+          description: Guardado, y en camino al canal
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OrderDetail'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '410': {$ref: '#/components/responses/Gone'}
+        '422': {$ref: '#/components/responses/Invalid'}
+  /orders/{order_id}/channel-actions/{action_id}/retry:
+    parameters:
+      - $ref: '#/components/parameters/order_id'
+      - {name: action_id, in: path, required: true, schema: {type: string, format: uuid}}
+    post:
+      operationId: retryChannelAction
+      summary: Volver a avisarle al canal lo que no se pudo
+      x-minimum-role: write
+      responses:
+        '202':
+          description: En camino otra vez
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OrderDetail'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '410': {$ref: '#/components/responses/Gone'}
   /orders/{order_id}/tracking-link:
     parameters:
       - $ref: '#/components/parameters/order_id'
@@ -633,7 +677,7 @@ components:
         label: {type: string}
     OrderSummary:
       type: object
-      required: [id, reference, channel, status, customer_name, total, currency, created_at, needs_review]
+      required: [id, reference, channel, status, customer_name, total, currency, created_at, needs_review, respond_by, scheduled_for, can_answer, channel_action]
       properties:
         id: {type: string}
         reference: {type: string}
@@ -644,6 +688,75 @@ components:
         currency: {type: [string, 'null']}
         created_at: {type: string, format: date-time}
         needs_review: {type: boolean, description: Estado del canal sin reconocer o distinto del actual}
+        respond_by: {type: [string, 'null'], format: date-time, description: Vencimiento para responder. Nulo si ya se respondió o el canal no tiene}
+        scheduled_for: {type: [string, 'null'], format: date-time, description: Hora programada}
+        can_answer: {type: boolean, description: Esta persona puede aceptarlo o rechazarlo ahora}
+        channel_action:
+          description: La última decisión que se tomó con el canal
+          oneOf:
+            - type: 'null'
+            - allOf:
+                - {$ref: '#/components/schemas/ChannelAction'}
+                - type: object
+                  required: [can_retry]
+                  properties:
+                    can_retry: {type: boolean}
+    ChannelAction:
+      type: object
+      required: [id, kind, status, notified, minutes, reason, author, error_code, created_at, finished_at]
+      properties:
+        id: {type: string, format: uuid}
+        kind: {type: string, enum: [accept, reject, cancel, ready, dispatched]}
+        status: {type: string, enum: [pending, sending, confirmed, refused, failed, obsolete]}
+        notified: {type: boolean, description: Falso si el canal no tiene esa acción o no se enteró}
+        minutes: {type: [integer, 'null']}
+        reason: {type: [string, 'null'], description: Código. La aplicación tiene su texto}
+        author: {type: [string, 'null']}
+        error_code: {type: [string, 'null']}
+        created_at: {type: string, format: date-time}
+        finished_at: {type: [string, 'null'], format: date-time}
+    ChannelReasons:
+      type: object
+      required: [reasons]
+      properties:
+        reasons:
+          type: array
+          items:
+            type: object
+            required: [code, needs_items]
+            properties:
+              code: {type: string}
+              needs_items: {type: boolean}
+    ChannelOptions:
+      type: object
+      required: [accept, reject, cancel]
+      properties:
+        accept:
+          type: [object, 'null']
+          required: [minutes]
+          properties:
+            minutes:
+              type: [object, 'null']
+              description: Nulo si el canal no usa un tiempo
+              required: [suggested, min, max]
+              properties:
+                suggested: {type: integer}
+                min: {type: integer}
+                max: {type: integer}
+        reject:
+          oneOf: [{type: 'null'}, {$ref: '#/components/schemas/ChannelReasons'}]
+        cancel:
+          oneOf: [{type: 'null'}, {$ref: '#/components/schemas/ChannelReasons'}]
+    ChannelDecision:
+      type: object
+      additionalProperties: false
+      required: [kind, idempotency_key]
+      properties:
+        kind: {type: string, enum: [accept, reject, cancel]}
+        idempotency_key: {type: string, format: uuid}
+        minutes: {type: integer, description: Solo al aceptar, si el canal lo usa}
+        reason: {type: string, maxLength: 64, description: Al rechazar o cancelar}
+        item_ids: {type: array, maxItems: 100, items: {type: string, maxLength: 64}, description: Si el motivo los pide}
     OrderPage:
       type: object
       required: [items, next_cursor]
@@ -660,14 +773,15 @@ components:
       allOf:
         - {$ref: '#/components/schemas/OrderSummary'}
         - type: object
-          required: [items, customer, raw_status, channel_status, status_unknown, channel_created_at, next_states, history]
+          required: [items, customer, fulfilment, raw_status, channel_status, status_unknown, channel_created_at, next_states, history, channel_options, channel_history]
           properties:
             items:
               type: array
               items:
                 type: object
-                required: [title, quantity, unit_price, options]
+                required: [id, title, quantity, unit_price, options]
                 properties:
+                  id: {type: [string, 'null'], description: El del canal}
                   title: {type: string}
                   quantity: {type: number}
                   unit_price: {type: [string, 'null']}
@@ -681,14 +795,26 @@ components:
                 email: {type: [string, 'null']}
                 phone: {type: [string, 'null']}
                 address: {type: [object, 'null'], additionalProperties: true}
+            fulfilment:
+              type: [object, 'null']
+              description: Lo que informó el canal sobre la entrega. Un dato ausente no se informó
+              properties:
+                pickup_code: {type: string}
+                delivery_by: {type: string, enum: [channel, merchant, customer]}
+                comments: {type: string}
+                collect_amount: {type: number, description: Importe a cobrar al entregar}
+                cancelled_by: {type: string, description: Quién canceló. Código del canal}
+                cancel_reason: {type: string, description: Código del canal}
+              additionalProperties: true
             raw_status: {type: [string, 'null']}
             channel_status:
+              description: Lo último que informó el canal. Con conexión real, solo si hay que revisarlo
               oneOf: [{$ref: '#/components/schemas/StateRef'}, {type: 'null'}]
             status_unknown: {type: boolean}
             channel_created_at: {type: [string, 'null'], format: date-time}
             next_states:
               type: array
-              description: Vacío para read o con el pedido cerrado
+              description: Vacío para read, con el pedido cerrado o mientras se decide con el canal
               items: {$ref: '#/components/schemas/StateRef'}
             history:
               type: array
@@ -702,6 +828,13 @@ components:
                   author: {type: [string, 'null'], description: Correo de la persona. Nulo si fue el canal}
                   source: {type: string}
                   occurred_at: {type: string, format: date-time}
+            channel_options:
+              description: Lo que se decide con el canal. Nulo si no hay una conexión real o para read
+              oneOf: [{type: 'null'}, {$ref: '#/components/schemas/ChannelOptions'}]
+            channel_history:
+              type: array
+              description: Las decisiones anteriores a la última, de la más nueva a la más vieja
+              items: {$ref: '#/components/schemas/ChannelAction'}
     TransitionRequest:
       type: object
       additionalProperties: false
@@ -745,7 +878,7 @@ components:
       required: [id, type, order_id, order_reference, channel, reason, count, occurred_at, read]
       properties:
         id: {type: string, format: uuid}
-        type: {type: string, enum: [order.created, order.cancelled, ingestion.failed]}
+        type: {type: string, enum: [order.created, order.cancelled, order.expiring, order.modified, ingestion.failed, channel.action_failed, channel.credentials_rejected]}
         order_id: {type: [string, 'null']}
         order_reference: {type: [string, 'null']}
         channel: {type: [string, 'null']}

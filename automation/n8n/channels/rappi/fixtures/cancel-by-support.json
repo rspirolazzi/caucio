@@ -1,0 +1,25 @@
+{
+  "about": "Cancelación",
+  "notice": {
+    "event_id": "rappi:392625:cancel_by_support",
+    "event": "cancel_by_support",
+    "sent_at": "2026-12-29T15:00:00Z",
+    "payload": {
+      "event": "cancel_by_support",
+      "order_id": "392625",
+      "store_id": "30000011"
+    }
+  },
+  "expected": {
+    "status": "CANCELLED",
+    "raw_status": "cancel_by_support",
+    "mapping_missing": false,
+    "partial": true,
+    "fulfilment": {
+      "cancel_reason": "cancel_by_support"
+    }
+  },
+  "absent": [
+    "items"
+  ]
+}

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import uuid
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
@@ -10,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from admin_api.core.config import Settings
 from admin_api.domain.channels import Channel
+from admin_api.domain.connections import CURRENCIES
 from admin_api.domain.ingestion import ChannelSourceConfig, SourceConfigStatus
 from admin_api.domain.provisioning import (
     ProvisioningAttempt,
@@ -23,10 +25,13 @@ from admin_api.integrations.protocols import (
     medusa_internal_url,
 )
 from admin_api.services.channels.queries import unfinished_changes
-from admin_api.services.ingestion.channel_profiles import get_channel_profile
+from admin_api.services.connections.credentials import get_connection
+from admin_api.services.ingestion.channel_profiles import TEST_FORMAT, current_profile
 from admin_api.services.ingestion.source_config import (
     ensure_source_config,
     get_source_config,
+    publish_channel_route,
+    uses_gateway,
 )
 from admin_api.services.licensing.locks import tenant_lock
 from admin_api.services.licensing.operations import TRANSITIONAL
@@ -92,17 +97,16 @@ async def reconcile_routes(
     )
     changed = 0
     for config in result.scalars().all():
-        publish = (
-            tenant.status == TenantStatus.ACTIVE
-            and config.status == SourceConfigStatus.CONFIGURED
-        )
-        if publish:
-            await stack.traefik.upsert_route(
-                tenant_slug=tenant.slug,
-                channel=config.channel.value,
-                source_url=config.source_url,
-                route_name=config.route_name,
+        if uses_gateway(config):
+            # Rappi asks if the store is available, and it has to be told that it is not.
+            publish = tenant.status in PUBLISHED
+        else:
+            publish = (
+                tenant.status == TenantStatus.ACTIVE
+                and config.status == SourceConfigStatus.CONFIGURED
             )
+        if publish:
+            await publish_channel_route(stack, tenant_slug=tenant.slug, config=config)
         else:
             await stack.traefik.delete_route(config.route_name)
         changed += 1
@@ -239,6 +243,27 @@ def _nothing() -> None:
     return None
 
 
+async def _connection_values(
+    session: AsyncSession, tenant: Tenant, channel: Channel, settings: Settings
+) -> str:
+    """What the translator of a real channel needs to know. None of it is secret."""
+    connection = await get_connection(session, tenant.id, channel)
+    if connection is None:
+        raise IntegrationError("CHANNEL_NOT_CONNECTED", "The channel has no connection")
+    minutes = {
+        Channel.RAPPI: settings.rappi_answer_minutes,
+        Channel.PEDIDOSYA: settings.pedidosya_answer_minutes,
+    }
+    return json.dumps(
+        {
+            "store_id": connection.store_id,
+            "chain_id": connection.chain_id,
+            "currency": CURRENCIES.get(connection.country),
+            "answer_minutes": minutes[channel],
+        }
+    )
+
+
 async def ensure_channel(
     session: AsyncSession,
     *,
@@ -272,11 +297,20 @@ async def ensure_channel(
             secret_name=endpoint_secret_name(channel),
         )
         endpoint_secret = await stack.secret_store.read(row.store_reference)
+    source_config = await get_source_config(session, tenant.id, channel)
+    if source_config:
+        # Somebody can change the secret or the format in another session.
+        await session.refresh(source_config)
+    profile = current_profile(channel, source_config)
+    parameters = {"convoy_endpoint_secret": endpoint_secret}
+    if profile.profile_version != TEST_FORMAT:
+        parameters["connection"] = await _connection_values(session, tenant, channel, settings)
     workflow_ref = await stack.n8n.ensure_workflow(
         channel,
         ctx,
+        profile=profile,
         credential_ref=ExternalRef(credential_id) if credential_id else None,
-        parameters={"convoy_endpoint_secret": endpoint_secret},
+        parameters=parameters,
     )
     webhook_path = (workflow_ref.metadata or {}).get(
         "webhook_path", f"webhooks/{ctx.slug}/{channel.value}"
@@ -289,7 +323,6 @@ async def ensure_channel(
         webhook_url=f"{settings.n8n_webhook_base}/webhook/{webhook_path}",
         endpoint_secret=endpoint_secret,
     )
-    source_config = await get_source_config(session, tenant.id, channel)
     hmac_secret = None
     if source_config:
         # The previous secret is deleted when somebody loads another one.
@@ -303,7 +336,7 @@ async def ensure_channel(
         project,
         channel,
         ctx=ctx,
-        profile=get_channel_profile(channel),
+        profile=profile,
         hmac_secret=hmac_secret,
     )
     subscription_ref = await stack.convoy.ensure_subscription(
@@ -312,7 +345,7 @@ async def ensure_channel(
         endpoint_ref,
         channel,
         ctx=ctx,
-        retry_policy=get_channel_profile(channel).retry_policy,
+        retry_policy=profile.retry_policy,
     )
     on_save()
     endpoint_secret_row = await get_secret_reference(

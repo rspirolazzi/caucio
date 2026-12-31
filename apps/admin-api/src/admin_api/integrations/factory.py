@@ -69,6 +69,23 @@ def build_keygate_adapter(settings: Settings) -> KeygateAdapter:
     )
 
 
+def build_secret_store(settings: Settings) -> Any:
+    if settings.integrations_mode == "fake":
+        return build_integration_stack(settings).secret_store
+    if settings.secret_store == "docker":
+        return DockerSecretStore()
+    if settings.secret_store == "local":
+        return LocalFileSecretStore(settings.secret_store_path)
+    return MemorySecretStore()
+
+
+def build_medusa_adapter(settings: Settings) -> Any:
+    """To talk with the tenants from a service without access to Docker."""
+    if settings.integrations_mode == "fake":
+        return build_integration_stack(settings).medusa
+    return MedusaAdapter(settings, DockerRuntime(build_secret_store(settings)))
+
+
 def build_integration_stack(settings: Settings) -> Any:
     if settings.integrations_mode == "fake":
         return _cached_fake_stack(
@@ -76,13 +93,7 @@ def build_integration_stack(settings: Settings) -> Any:
             settings.fake_latency_seconds,
         )
 
-    if settings.secret_store == "docker":
-        secret_store: Any = DockerSecretStore()
-    elif settings.secret_store == "local":
-        secret_store = LocalFileSecretStore(settings.secret_store_path)
-    else:
-        secret_store = MemorySecretStore()
-
+    secret_store = build_secret_store(settings)
     keygate = build_keygate_adapter(settings)
     convoy = ConvoyAdapter(
         base_url=settings.convoy_base_url,

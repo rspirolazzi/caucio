@@ -23,6 +23,7 @@
   "notification.merchant.ingestion.failed.subject": "No pudimos recibir novedades de {channel}",
   "notification.merchant.ingestion.failed.body": "Una o más novedades de {channel} no llegaron a {merchant}. {reason} Revisá en {channel} si falta algún pedido o un cambio.",
   "notification.merchant.reason.DELIVERY_DISCARDED": "La recepción de ese canal está desactivada.",
+  "notification.merchant.reason.ORDER_NOT_RECEIVED": "El canal informó novedades de pedidos que nunca llegaron. Revisalos en el canal.",
   "notification.merchant.reason.unknown": "No conocemos la causa.",
   "sales_channel.pedidosya": "PedidosYa",
   "sales_channel.rappi": "Rappi",
@@ -31,5 +32,16 @@
   "sales_channel.uber_eats": "Uber Eats",
   "sales_channel.cabify": "Cabify",
   "sales_channel.unknown": "un canal de venta",
-  "notification.merchant.reason.DELIVERY_EXHAUSTED": "No se pudieron procesar después de varios intentos."
+  "notification.merchant.reason.DELIVERY_EXHAUSTED": "No se pudieron procesar después de varios intentos.",
+  "notification.merchant.channel.action_failed.subject": "No pudimos avisarle a {channel} por el pedido {order}",
+  "notification.merchant.channel.action_failed.body": "{channel} no tomó lo que decidieron sobre el pedido {order} de {merchant}. {reason} Abrí el pedido para ver qué hacer.",
+  "notification.merchant.channel.credentials_rejected.subject": "{channel} no acepta la conexión de {merchant}",
+  "notification.merchant.channel.credentials_rejected.body": "{channel} rechazó las claves de {merchant}. Los pedidos nuevos pueden seguir entrando, pero no podemos avisarle a {channel} lo que decidan. Respondelos desde la aplicación de {channel} y contactá al operador de la plataforma.",
+  "notification.merchant.reason.CHANNEL_UNAVAILABLE": "El canal no contestó.",
+  "notification.merchant.reason.CHANNEL_RATE_LIMITED": "El canal no admite más consultas por ahora.",
+  "notification.merchant.reason.CHANNEL_CREDENTIALS_REJECTED": "El canal no acepta las claves de conexión. Contactá al operador de la plataforma.",
+  "notification.merchant.reason.CHANNEL_NOT_CONNECTED": "El canal ya no está conectado.",
+  "notification.merchant.reason.CHANNEL_ORDER_CHANGED": "El pedido ya había cambiado en el canal.",
+  "notification.merchant.reason.CHANNEL_ORDER_NOT_FOUND": "El canal no encuentra el pedido.",
+  "notification.merchant.reason.CHANNEL_REFUSED": "El canal no aceptó la respuesta."
 }

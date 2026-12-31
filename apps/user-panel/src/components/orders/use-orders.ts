@@ -3,6 +3,7 @@ import { request } from "@/lib/api/client";
 import type { ApiError } from "@/lib/api/errors";
 import { useTenant } from "@/lib/api/provider";
 import { useResource } from "@/lib/api/use-resource";
+import { isSending } from "@/lib/channel-actions";
 import { mergeOrders, type OrderPage, type OrderQuery, type OrderSummary } from "@/lib/orders";
 import { searchHeader } from "@/lib/use-search";
 
@@ -14,7 +15,10 @@ const REFRESHED = 200;
 export function useOrders(query: OrderQuery, search: string, live: boolean) {
   const tenant = useTenant();
   const [limit, setLimit] = useState(PAGE);
-  const { data, error, mutate } = useResource("/orders", { ...searchHeader(search), query: { ...query, limit } }, { live });
+  const { data, error, mutate } = useResource("/orders", { ...searchHeader(search), query: { ...query, limit } }, {
+    live,
+    hurry: (page) => page.items.some(isSending),
+  });
   const [items, setItems] = useState<OrderSummary[]>();
   const [page, setPage] = useState<OrderPage>();
   /** Where the oldest page ended. Undefined while there is only the one that is refreshed. */

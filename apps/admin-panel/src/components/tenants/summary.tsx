@@ -12,7 +12,7 @@ import { useResource } from "@/lib/api/use-resource";
 import { labelOf } from "@/lib/labels";
 import { isCleaning, isRunning } from "@/lib/provisioning";
 import type { Tenant } from "@/lib/tenants";
-import { ChannelStatus } from "./channel-status";
+import { ChannelStatus, ConnectionProblem, ConnectionStatus } from "./channel-status";
 import { Health } from "./health";
 import { License } from "./license";
 import { Provisioning } from "./provisioning";
@@ -48,6 +48,9 @@ const CLEANUP_TONES: Record<string, Tone> = {
 function Channels({ tenant }: { tenant: Tenant }) {
   return (
     <Section title={t("channels.title")}>
+      {tenant.channels.map((channel) => (
+        <ConnectionProblem key={channel.channel} {...channel} />
+      ))}
       <Table
         caption={t("channels.title")}
         columns={[
@@ -55,6 +58,10 @@ function Channels({ tenant }: { tenant: Tenant }) {
           {
             header: t("tenants.status"),
             cell: (row) => <ChannelStatus status={row.ingestion_status} />,
+          },
+          {
+            header: t("channels.connection"),
+            cell: (row) => <ConnectionStatus connection={row.connection} />,
           },
           {
             header: t("channels.address"),

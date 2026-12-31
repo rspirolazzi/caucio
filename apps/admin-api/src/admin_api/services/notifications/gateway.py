@@ -92,7 +92,7 @@ class GatewayTenant:
         ):
             raise ConflictError(
                 code=ErrorCode.TENANT_SUSPENDED,
-                detail="Notifications are suspended for this tenant or event",
+                detail="The tenant, or what it sent while it was, is suspended",
             )
 
 

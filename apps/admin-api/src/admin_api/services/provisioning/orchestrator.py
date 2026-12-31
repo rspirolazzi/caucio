@@ -36,8 +36,11 @@ from admin_api.integrations.protocols import (
     UserSpec,
     medusa_internal_url,
 )
-from admin_api.services.ingestion.channel_profiles import get_channel_profile
-from admin_api.services.ingestion.source_config import ensure_source_config
+from admin_api.services.ingestion.channel_profiles import current_profile
+from admin_api.services.ingestion.source_config import (
+    ensure_source_config,
+    get_source_config,
+)
 from admin_api.services.licensing.audit import record_audit
 from admin_api.services.notifications.lifecycle import register_tenant
 from admin_api.services.provisioning.allocation import allocate_redis_index
@@ -371,7 +374,7 @@ async def _step_convoy_source(
         ),
         "n8n_workflow",
     )
-    profile = get_channel_profile(channel)
+    profile = current_profile(channel, await get_source_config(session, tenant.id, channel))
     source = await stack.convoy.ensure_source(
         project,
         channel,
@@ -489,6 +492,7 @@ async def _step_n8n_workflow(
     ref = await stack.n8n.ensure_workflow(
         channel,
         ctx,
+        profile=current_profile(channel, await get_source_config(session, tenant.id, channel)),
         credential_ref=credential,
         parameters={"convoy_endpoint_secret": endpoint_secret},
     )
@@ -629,6 +633,7 @@ async def build_medusa_spec(
             "REDIS_URL": redis_url,
             "MEDUSA_BACKEND_URL": medusa_internal_url(ctx.slug),
             "NOTIFICATIONS_GATEWAY_URL": settings.notifications_gateway_url,
+            "CHANNEL_GATEWAY_URL": settings.channel_gateway_url,
             "MERCHANT_NAME": ctx.tenant_name,
             "TENANT_ID": str(ctx.tenant_id),
             "TENANT_SLUG": ctx.slug,

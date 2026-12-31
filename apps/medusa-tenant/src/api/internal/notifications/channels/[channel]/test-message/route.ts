@@ -1,12 +1,9 @@
 import type { MedusaRequest, MedusaResponse } from "@medusajs/framework/http"
-import { Pool } from "pg"
-import { buildDatabaseUrl } from "../../../../../../lib/db"
+import { pool } from "../../../../../../lib/pool"
 import { asAdmin, exactBody } from "../../../../../../lib/notification-routes"
 import { testChannel } from "../../../../../../services/notifications/channel-test"
 import { parseChannel } from "../../../../../../services/notifications/channels"
 import { gatewayClientFromEnv } from "../../../../../../services/notifications/gateway-client"
-
-const pool = new Pool({ connectionString: buildDatabaseUrl() })
 
 export async function POST(req: MedusaRequest, res: MedusaResponse): Promise<void> {
   await asAdmin(pool, req, res, async (actor) => {

@@ -1,6 +1,5 @@
 import type { MedusaRequest, MedusaResponse } from "@medusajs/framework/http"
-import { Pool } from "pg"
-import { buildDatabaseUrl } from "../../../../lib/db"
+import { pool } from "../../../../lib/pool"
 import { authorizeInternal } from "../../../../lib/internal-auth"
 import { exactBody } from "../../../../lib/notification-routes"
 import { wakeDispatcher } from "../../../../services/notifications/dispatcher"
@@ -8,8 +7,6 @@ import {
   type IngestionFailure,
   recordIngestionFailure,
 } from "../../../../services/notifications/events"
-
-const pool = new Pool({ connectionString: buildDatabaseUrl() })
 
 const CHANNEL = /^[a-z][a-z0-9_-]{0,63}$/
 const REASON = /^[A-Z][A-Z0-9_]{0,63}$/

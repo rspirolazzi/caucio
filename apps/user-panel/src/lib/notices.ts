@@ -2,6 +2,7 @@ import type { Href } from "expo-router";
 import { channelName } from "@/components/status";
 import { hasMessage, t } from "@/i18n";
 import type { components } from "./api/schema";
+import { failureText } from "./channel-actions";
 import { NO_FILTER, ordersHref } from "./orders";
 
 export type Notice = components["schemas"]["Notice"];
@@ -19,6 +20,14 @@ export function noticeTitle(notice: Notice): string {
 
 /** What to do about a failure. A notice of an order says everything in its title. */
 export function noticeHelp(notice: Notice): string | null {
+  if (notice.type === "order.expiring") return t("notice.expiringHelp");
+  if (notice.type === "order.modified") return t("notice.modifiedHelp");
+  if (notice.type === "channel.credentials_rejected") {
+    return t("notice.credentialsHelp", { channel: channelOf(notice) });
+  }
+  if (notice.type === "channel.action_failed") {
+    return `${failureText(notice.reason)} ${t("notice.actionHelp")}`;
+  }
   if (notice.type !== "ingestion.failed") return null;
   const key = `reason.${notice.reason}`;
   const count = notice.count ?? 1;

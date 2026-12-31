@@ -79,6 +79,13 @@ class ErrorCode:
     CHANNEL_CHANGE_NOT_RETRYABLE = "CHANNEL_CHANGE_NOT_RETRYABLE"
     CHANNEL_CHANGE_NOT_FOUND = "CHANNEL_CHANGE_NOT_FOUND"
     TENANT_NOT_ACTIVE = "TENANT_NOT_ACTIVE"
+    CHANNEL_UNAVAILABLE = "CHANNEL_UNAVAILABLE"
+    CHANNEL_CREDENTIALS_REJECTED = "CHANNEL_CREDENTIALS_REJECTED"
+    CHANNEL_STORE_NOT_FOUND = "CHANNEL_STORE_NOT_FOUND"
+    CHANNEL_STORE_IN_USE = "CHANNEL_STORE_IN_USE"
+    CHANNEL_CONNECTED = "CHANNEL_CONNECTED"
+    CHANNEL_NOT_CONNECTED = "CHANNEL_NOT_CONNECTED"
+    CHANNEL_ORDERS_OPEN = "CHANNEL_ORDERS_OPEN"
 
 
 class AppError(Exception):
@@ -90,8 +97,10 @@ class AppError(Exception):
         detail: str,
         title: str | None = None,
         errors: list[dict[str, Any]] | None = None,
+        headers: dict[str, str] | None = None,
     ) -> None:
         super().__init__(detail)
+        self.headers = headers
         self.status_code = status_code
         self.code = code
         self.detail = detail
@@ -206,11 +215,14 @@ def _json_problem(
     detail: str,
     code: str,
     errors: list[dict[str, Any]] | None = None,
+    headers: dict[str, str] | None = None,
 ) -> JSONResponse:
     # For the activity of the operators, which keeps the code and never the text.
     request.state.error_code = code
     if request.url.path.startswith("/internal/"):
-        return JSONResponse(status_code=status_code, content={"code": code, "message": detail})
+        return JSONResponse(
+            status_code=status_code, content={"code": code, "message": detail}, headers=headers
+        )
     return JSONResponse(
         status_code=status_code,
         content=problem_payload(
@@ -220,6 +232,7 @@ def _json_problem(
             code=code,
             errors=errors,
         ),
+        headers=headers,
         media_type="application/problem+json",
     )
 
@@ -234,6 +247,7 @@ def register_exception_handlers(app: FastAPI) -> None:
             detail=exc.detail,
             code=exc.code,
             errors=exc.errors,
+            headers=exc.headers,
         )
 
     @app.exception_handler(RequestValidationError)

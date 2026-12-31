@@ -77,7 +77,7 @@ forman parte de este runbook.
 - Los logs del worker incluyen `tenant_id`, `provisioning_id` y paso; no deben incluir tokens,
   contraseñas ni cabeceras de autorización.
 - `admin-worker` es el único componente con socket de Docker, y corre como `root` para usarlo. No montar
-  el socket en la API ni en `admin-license-worker`.
+  el socket en la API ni en los otros workers.
 
 ## 7. Observabilidad
 

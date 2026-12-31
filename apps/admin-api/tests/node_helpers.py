@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import json
 import os
 import shutil
@@ -44,7 +45,9 @@ def run_workflow_node(
     payload: dict[str, Any],
     *,
     replacements: dict[str, str] | None = None,
+    raw_body: bytes = b"",
 ) -> Any:
+    """`raw_body` is the binary file that the Webhook node keeps with the body as it arrived."""
     text = template.read_text(encoding="utf-8")
     resolved = {
         "status_map": json.dumps(
@@ -63,15 +66,27 @@ def run_workflow_node(
     }
     for key, value in resolved.items():
         text = text.replace(f"__{key.upper()}__", json.dumps(value)[1:-1])
-    workflow = json.loads(text)
+    return run_code_node(json.loads(text), node_name, payload, raw_body=raw_body)
+
+
+def run_code_node(
+    workflow: dict[str, Any], node_name: str, payload: dict[str, Any], *, raw_body: bytes = b""
+) -> Any:
     node = next(item for item in workflow["nodes"] if item["name"] == node_name)
     script = (
         "const node = "
         + json.dumps(node)
         + ";\nconst $json = "
         + json.dumps(payload)
-        + ";\nconst fn = new Function('$json', node.parameters.jsCode);\n"
-        + "console.log(JSON.stringify(fn($json)));\n"
+        + ";\nconst raw = Buffer.from("
+        + json.dumps(base64.b64encode(raw_body).decode())
+        + ", 'base64');\n"
+        + "const $input = { first: () => ({ json: $json, binary: { data: {} } }) };\n"
+        + "const context = { helpers: { getBinaryDataBuffer: async () => raw } };\n"
+        + "const AsyncFunction = (async () => {}).constructor;\n"
+        + "const fn = new AsyncFunction('$json', '$input', 'require', node.parameters.jsCode);\n"
+        + "fn.call(context, $json, $input, require)"
+        + ".then((result) => console.log(JSON.stringify(result)));\n"
     )
     return run_node_json(script)
 

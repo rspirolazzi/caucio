@@ -6,6 +6,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from admin_api.core.config import get_settings
 from admin_api.core.logging import get_logger
 from admin_api.core.metrics import CLEANUP_ATTEMPTS
 from admin_api.db.base import utcnow
@@ -22,6 +23,7 @@ from admin_api.domain.provisioning import (
 )
 from admin_api.domain.tenant import Tenant
 from admin_api.integrations.protocols import ExternalRef, IntegrationError
+from admin_api.services.connections.connect import channel_clients, disconnect_everything
 from admin_api.services.licensing.audit import record_audit
 from admin_api.services.notifications.lifecycle import unregister_tenant
 
@@ -295,6 +297,12 @@ async def cleanup_attempt(
         except IntegrationError as exc:
             errors.append(exc.code)
             resource.status = ResourceStatus.DELETE_FAILED
+    await session.commit()
+
+    async with channel_clients(get_settings(), stack.secret_store) as clients:
+        errors.extend(
+            await disconnect_everything(session, tenant_id=attempt.tenant_id, clients=clients)
+        )
     await session.commit()
 
     source_configs = (

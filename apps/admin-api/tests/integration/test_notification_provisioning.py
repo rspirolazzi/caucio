@@ -34,6 +34,7 @@ async def test_provisioning_registers_the_tenant(db_session, fake_stack, setting
     result = await _provision(db_session, fake_stack, settings)
     (container,) = fake_stack.state.containers.values()
     assert container.environment["NOTIFICATIONS_GATEWAY_URL"].endswith("/internal/notifications")
+    assert container.environment["CHANNEL_GATEWAY_URL"] == "http://channel-gateway:8000"
     assert "TRACKING_LINK_SECRET" in container.secret_environment
     [rule] = [value for key, value in container.labels.items() if key.endswith(".rule")]
     assert "!PathRegexp(`(?i)^/(internal|public|panel)(/|$)`)" in rule

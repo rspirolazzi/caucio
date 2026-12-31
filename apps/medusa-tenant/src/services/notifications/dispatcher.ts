@@ -54,8 +54,9 @@ interface OrderEvent extends EventRow {
   order_id: string
 }
 
+/** The ones that its buyer is told about. */
 function isOrderEvent(event: EventRow): event is OrderEvent {
-  return event.order_id !== null
+  return event.order_id !== null && event.type !== "channel.action_failed"
 }
 
 interface DeliveryRow {
@@ -164,11 +165,11 @@ async function notifyConsumer(
   const order = orders.rows[0]
   const consumerId = order
     ? (order.notification_consumer_id ??
-      (await attachConsumer(client, {
-        id: event.order_id,
-        channel: order.channel,
-        customer: order.external_customer,
-      })))
+      (await attachConsumer(
+        client,
+        { id: event.order_id, channel: order.channel, customer: order.external_customer },
+        { onlyIdentified: true }
+      )))
     : null
   if (!consumerId) {
     await createDelivery(client, event, { type: "consumer", id: event.order_id }, {

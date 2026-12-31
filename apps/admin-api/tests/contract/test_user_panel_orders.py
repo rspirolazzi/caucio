@@ -165,9 +165,9 @@ emit([body, reader.body.next_states, (await open("a")).body.next_states, (await 
     }
     assert "30111222" not in str(body)
     assert body["items"] == [
-        {"title": "Pizza", "quantity": 2, "unit_price": "10.5", "options": {"sin": "cebolla"}},
-        {"title": "Agua", "quantity": 1, "unit_price": None, "options": None},
-        {"title": "Viejo", "quantity": 1, "unit_price": "0", "options": None},
+        {"id": None, "title": "Pizza", "quantity": 2, "unit_price": "10.5", "options": {"sin": "cebolla"}},
+        {"id": None, "title": "Agua", "quantity": 1, "unit_price": None, "options": None},
+        {"id": None, "title": "Viejo", "quantity": 1, "unit_price": "0", "options": None},
     ]
     assert body["channel_status"] == {"code": "READY", "label": "Listo / Preparado"}
     assert (body["raw_status"], body["status_unknown"], body["needs_review"]) == (

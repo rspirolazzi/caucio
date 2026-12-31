@@ -30,6 +30,7 @@ const channel = (name: string, status: string | null = "configured", changes = {
   ingestion_status: status,
   webhook_url: status && `https://hooks.test/webhooks/sur/${name}`,
   template_version: status && "abc123",
+  connection: null,
   ...changes,
 });
 const change = (action: string, status: string, changes = {}) => ({
@@ -305,4 +306,55 @@ it("has no actions for who can only read", async () => {
   open("read");
   expect(await card("Glovo")).toBeInTheDocument();
   expect(screen.getAllByRole("button").map((item) => item.textContent)).toEqual(["Copiar"]);
+});
+
+const CONNECTED = { environment: "sandbox", status: "connected", error_code: null };
+const CONNECTION = "/admin/tenants/1/channels/rappi/connection";
+
+it("disconnects after a confirmation if the orders cannot be counted", async () => {
+  state([channel("rappi", "configured", { connection: CONNECTED })]);
+  answers[`DELETE ${CONNECTION}?confirm_open_orders=false`] = [
+    [409, { code: "TENANT_INSTANCE_OUTDATED" }],
+  ];
+  const accepted = `DELETE ${CONNECTION}?confirm_open_orders=true`;
+  answers[accepted] = [[202, change("disconnect", "queued")]];
+  open();
+  await user.click(await button("Desconectar Rappi"));
+  const dialog = within(screen.getByRole("dialog"));
+  expect(dialog.queryByRole("checkbox")).toBeNull();
+  await user.click(dialog.getByRole("button", { name: "Desconectar Rappi" }));
+  await user.click(await dialog.findByRole("checkbox"));
+  await user.click(dialog.getByRole("button", { name: "Desconectar Rappi" }));
+  await waitFor(() => expect(sent(accepted)).toHaveLength(1));
+});
+
+it("sends the date that the person saw, and forgets the keys after an error", async () => {
+  state([channel("rappi", "configured", { connection: CONNECTED })]);
+  answers[`GET ${CONNECTION}`] = [
+    [
+      200,
+      {
+        channel: "rappi", webhook_url: "https://hooks.test/x", countries: ["AR", "CL"],
+        status: "connected", environment: "sandbox", country: "CL", store_id: "31",
+        chain_id: null, error_code: null, checked_at: null, change: null,
+        configured_at: "2026-01-02T12:00:00Z",
+      },
+    ],
+  ];
+  answers[`PUT ${CONNECTION}`] = [[409, { code: "STALE_DATA" }]];
+  open();
+  await user.click(await button("Reemplazar conexión de Rappi"));
+  const dialog = within(screen.getByRole("dialog"));
+  await waitFor(() => expect(dialog.getByLabelText("Local")).toHaveValue("31"));
+  await user.type(dialog.getByLabelText("Usuario de la integración"), "client");
+  await user.type(dialog.getByLabelText("Clave de la integración"), "key");
+  await user.click(dialog.getByRole("button", { name: "Reemplazar conexión de Rappi" }));
+  expect(await dialog.findByText(/Los datos cambiaron/)).toBeInTheDocument();
+  expect(sent(`PUT ${CONNECTION}`)[0]?.body).toEqual({
+    environment: "sandbox", country: "CL", store_id: "31", client_id: "client",
+    client_secret: "key", chain_id: null, webhook_secret: null,
+    expected_configured_at: "2026-01-02T12:00:00Z",
+  });
+  expect(dialog.getByLabelText("Clave de la integración")).toHaveValue("");
+  expect(dialog.getByLabelText("Usuario de la integración")).toHaveValue("client");
 });

@@ -11,6 +11,8 @@ info:
       `expected_configured_at`. Si no coinciden: `409 STALE_DATA`.
     - `GET /admin/tenants/{id}` ya no incluye `panel_users`. Cada canal agrega `template_version`.
     - `GET .../webhook-metrics` agrega `discarded` por canal y `truncated`.
+    - `GET /admin/tenants/{id}`: cada canal agrega `connection` con `environment`, `status` y `error_code`, o nulo
+      en el formato de prueba. `PUT .../source-config` responde `409 CHANNEL_CONNECTED` en un canal conectado.
     - Los canales con un `add` sin terminar se muestran con `ingestion_status` nulo.
 servers:
 - url: /
@@ -591,6 +593,182 @@ paths:
                     description: Nulo si Convoy no responde.
         '404':
           description: No existe.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '401':
+          description: Sin sesión válida.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '403':
+          description: '`FORBIDDEN`, `SETUP_REQUIRED` o `INVALID_ORIGIN`.'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /admin/tenants/{tenant_id}/channels/{channel}/connection:
+    description: Solo `rappi` y `pedidosya`. Reglas en ../../008-channel-integrations/contracts/panels.md.
+    parameters:
+    - $ref: '#/components/parameters/TenantId'
+    - $ref: '#/components/parameters/Channel'
+    get:
+      operationId: getChannelConnection
+      summary: Consultar la conexión real de un canal, sin claves
+      responses:
+        '200':
+          description: Conexión, o los datos para crearla.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Connection'
+        '404':
+          description: No existe.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '401':
+          description: Sin sesión válida.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '403':
+          description: '`FORBIDDEN`, `SETUP_REQUIRED` o `INVALID_ORIGIN`.'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+    put:
+      operationId: connectChannel
+      summary: Conectar un canal, o reemplazar su conexión
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ConnectionRequest'
+      responses:
+        '202':
+          description: Cambio aceptado.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChannelChange'
+        '404':
+          description: No existe.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: '`CHANNEL_STORE_IN_USE`, `STALE_DATA`, `CHANNEL_CHANGE_UNFINISHED` o los de channel-changes.md.'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '422':
+          description: '`VALIDATION_ERROR`, `CHANNEL_CREDENTIALS_REJECTED` o `CHANNEL_STORE_NOT_FOUND`.'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '503':
+          description: '`CHANNEL_UNAVAILABLE`: no se guardó nada.'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '401':
+          description: Sin sesión válida.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '403':
+          description: '`FORBIDDEN`, `SETUP_REQUIRED` o `INVALID_ORIGIN`.'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+    delete:
+      operationId: disconnectChannel
+      summary: Desconectar un canal y volver al formato de prueba
+      parameters:
+      - name: confirm_open_orders
+        in: query
+        description: También con pedidos sin terminar, o si no se pudieron contar.
+        schema:
+          type: boolean
+          default: false
+      responses:
+        '202':
+          description: Cambio aceptado.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChannelChange'
+        '404':
+          description: No existe.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: '`CHANNEL_ORDERS_OPEN`, `CHANNEL_NOT_CONNECTED`, `CHANNEL_CHANGE_UNFINISHED`, `TENANT_INSTANCE_OUTDATED` o los de channel-changes.md.'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '503':
+          description: '`TENANT_INSTANCE_UNAVAILABLE`: no se pudieron contar los pedidos abiertos.'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '401':
+          description: Sin sesión válida.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '403':
+          description: '`FORBIDDEN`, `SETUP_REQUIRED` o `INVALID_ORIGIN`.'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /admin/tenants/{tenant_id}/channels/{channel}/connection/check:
+    parameters:
+    - $ref: '#/components/parameters/TenantId'
+    - $ref: '#/components/parameters/Channel'
+    post:
+      operationId: checkChannelConnection
+      summary: Volver a comprobar la conexión de un canal
+      responses:
+        '200':
+          description: Comprobada. Un rechazo también es un resultado.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Connection'
+        '404':
+          description: No existe.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: '`CHANNEL_NOT_CONNECTED` o `TENANT_SUSPENDED`.'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '503':
+          description: '`CHANNEL_UNAVAILABLE`.'
           content:
             application/problem+json:
               schema:
@@ -1426,6 +1604,108 @@ components:
         error_code:
           type: string
           nullable: true
+    ConnectionRequest:
+      type: object
+      additionalProperties: false
+      required:
+      - environment
+      - country
+      - store_id
+      - client_id
+      - client_secret
+      - expected_configured_at
+      properties:
+        environment:
+          type: string
+          enum: [sandbox, production]
+        country:
+          type: string
+          pattern: '^[A-Z]{2}$'
+        store_id:
+          type: string
+          pattern: '^[A-Za-z0-9_.-]{1,64}$'
+        client_id:
+          type: string
+          maxLength: 512
+        client_secret:
+          type: string
+          maxLength: 512
+        chain_id:
+          type: string
+          pattern: '^[A-Za-z0-9_.-]{1,64}$'
+          nullable: true
+          description: Solo PedidosYa.
+        webhook_secret:
+          type: string
+          minLength: 12
+          maxLength: 512
+          nullable: true
+          description: Solo PedidosYa.
+        expected_configured_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: La fecha que se veía. Nula si no había conexión.
+    Connection:
+      type: object
+      additionalProperties: false
+      required:
+      - channel
+      - webhook_url
+      - countries
+      - status
+      - environment
+      - country
+      - store_id
+      - chain_id
+      - error_code
+      - checked_at
+      - configured_at
+      - change
+      properties:
+        channel:
+          $ref: '#/components/schemas/Channel'
+        webhook_url:
+          type: string
+        countries:
+          type: array
+          items:
+            type: string
+        status:
+          type: string
+          enum: [connecting, connected, credentials_rejected]
+          nullable: true
+          description: Nulo sin conexión. También los demás datos.
+        environment:
+          type: string
+          enum: [sandbox, production]
+          nullable: true
+        country:
+          type: string
+          nullable: true
+        store_id:
+          type: string
+          nullable: true
+        chain_id:
+          type: string
+          nullable: true
+        error_code:
+          type: string
+          nullable: true
+          description: De la última comprobación. Nulo si salió bien.
+        checked_at:
+          type: string
+          format: date-time
+          nullable: true
+        configured_at:
+          type: string
+          format: date-time
+          nullable: true
+        change:
+          allOf:
+          - $ref: '#/components/schemas/ChannelChange'
+          nullable: true
+          description: El que no terminó.
     ChannelChange:
       type: object
       required:
@@ -1454,6 +1734,8 @@ components:
           enum:
           - add
           - remove
+          - connect
+          - disconnect
         status:
           type: string
           enum:

@@ -50,7 +50,7 @@ export interface MerchantContentInput {
   /** Null in the failures of ingestion. */
   orderReference: string | null
   salesChannel: string | null
-  /** Only in the failures of ingestion. */
+  /** Only in the failures. */
   reason: string | null
 }
 

@@ -215,3 +215,43 @@ test("in a phone, going back finds the list where it was", async ({ page, enter 
   }
   await expectAccessible(page);
 });
+
+test("what the kitchen needs of an order of a real channel, before its products", async ({ page, enter }) => {
+  const scheduled_for = new Date(Date.now() + 3 * 86_400_000).toISOString();
+  const full = order({
+    reference: "P-1", channel: "pedidosya", scheduled_for,
+    fulfilment: {
+      pickup_code: "wxfr-2440", delivery_by: "merchant", collect_amount: 450.2, comments: "Sin cubiertos",
+    },
+    items: [{ id: null, title: "Hamburguesa", quantity: 1, unit_price: "10", options: { opciones: ["2 × Queso"], comentario: "Sin sal" } }],
+  });
+  const some = order({
+    reference: "R-2", created_at: minutesAgo(5), fulfilment: { delivery_by: "channel", collect_amount: 0 },
+  });
+  const none = order({ reference: "R-3", created_at: minutesAgo(9), fulfilment: { cancel_reason: "x" } });
+  await enter({}, { ...orders, merchant: { orders: [full, some, none] } });
+  await expect(page.getByText("Programado para")).toHaveCount(1);
+  await expect(rows(page).first()).toContainText("Programado para");
+
+  await rows(page).first().getByRole("link").click();
+  const detail = page.getByRole("region", { name: "Detalle del pedido" });
+  const code = detail.getByText("wxfr-2440", { exact: true });
+  await expect(code).toHaveCSS("font-size", "36px");
+  for (const text of [
+    /^Programado para \d/, "Código de retiro", "Lo entrega el comercio.", "Cobrar al entregar: $ 450,20",
+    "Comentario: Sin cubiertos", "opciones: 2 × Queso", "comentario: Sin sal",
+  ]) {
+    await expect(detail.getByText(text)).toBeVisible();
+  }
+  const top = async (text: string) => (await detail.getByText(text, { exact: true }).boundingBox())!.y;
+  expect(await top("wxfr-2440")).toBeLessThan(await top("Productos"));
+  await expectAccessible(page);
+
+  await rows(page).nth(1).getByRole("link").click();
+  await expect(detail.getByText("Lo retira un repartidor de Rappi.")).toBeVisible();
+  await expect(detail.getByText(/Código|Cobrar|Comentario|Programado/)).toHaveCount(0);
+
+  await rows(page).nth(2).getByRole("link").click();
+  await expect(detail.getByText("Pedido R-3")).toBeVisible();
+  await expect(detail.getByText("Entrega", { exact: true })).toHaveCount(0);
+});

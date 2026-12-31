@@ -8,6 +8,7 @@ from sqlalchemy.orm import selectinload
 
 from admin_api.core.errors import ErrorCode, NotFoundError
 from admin_api.domain.channels import Channel
+from admin_api.domain.connections import ChannelConnection
 from admin_api.domain.ingestion import ChannelSourceConfig
 from admin_api.domain.provisioning import (
     CleanupStatus,
@@ -21,6 +22,7 @@ from admin_api.domain.provisioning import (
 )
 from admin_api.domain.tenant import Tenant
 from admin_api.schemas.tenants import (
+    ChannelConnectionState,
     ChannelState,
     CleanupInfo,
     ComponentReferences,
@@ -83,12 +85,31 @@ async def _source_config_map(
     return {config.channel: config for config in result.scalars().all()}
 
 
+async def _connection_map(
+    session: AsyncSession, tenant_id: uuid.UUID
+) -> dict[Channel, ChannelConnection]:
+    result = await session.scalars(
+        select(ChannelConnection).where(ChannelConnection.tenant_id == tenant_id)
+    )
+    return {connection.channel: connection for connection in result}
+
+
+def _connection_state(connection: ChannelConnection | None) -> ChannelConnectionState | None:
+    if connection is None:
+        return None
+    return ChannelConnectionState(
+        environment=connection.environment,
+        status=connection.status,
+        error_code=connection.error_code,
+    )
+
+
 def _tenant_summary(
     tenant: Tenant,
     attempt: ProvisioningAttempt | None,
-    source_configs: dict[Channel, ChannelSourceConfig] | None = None,
+    configs: dict[Channel, ChannelSourceConfig],
+    connections: dict[Channel, ChannelConnection],
 ) -> TenantSummary:
-    configs = source_configs or {}
     return TenantSummary(
         tenant_id=str(tenant.id),
         name=tenant.name,
@@ -115,6 +136,7 @@ def _tenant_summary(
                     if channel.channel in configs
                     else None
                 ),
+                connection=_connection_state(connections.get(channel.channel)),
             )
             for channel in tenant.channels
         ],
@@ -203,14 +225,24 @@ async def _last_health_checks(session: AsyncSession, tenant_id: uuid.UUID) -> li
 async def load_tenant_summary(session: AsyncSession, tenant_id: uuid.UUID) -> TenantSummary:
     tenant = await get_tenant_or_404(session, tenant_id)
     attempt = await latest_attempt(session, tenant_id)
-    return _tenant_summary(tenant, attempt, await _source_config_map(session, tenant_id))
+    return _tenant_summary(
+        tenant,
+        attempt,
+        await _source_config_map(session, tenant_id),
+        await _connection_map(session, tenant_id),
+    )
 
 
 async def load_tenant_detail(session: AsyncSession, tenant_id: uuid.UUID) -> TenantDetail:
     tenant = await get_tenant_or_404(session, tenant_id)
     attempt = await latest_attempt(session, tenant_id)
     resources = await _resources_for_attempt(session, tenant_id, attempt.id if attempt else None)
-    base = _tenant_summary(tenant, attempt, await _source_config_map(session, tenant_id))
+    base = _tenant_summary(
+        tenant,
+        attempt,
+        await _source_config_map(session, tenant_id),
+        await _connection_map(session, tenant_id),
+    )
     return TenantDetail(
         **base.model_dump(),
         component_references=_references(resources),

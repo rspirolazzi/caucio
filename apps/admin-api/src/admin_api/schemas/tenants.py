@@ -7,6 +7,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 
 from admin_api.domain.channels import Channel, CredentialStatus
+from admin_api.domain.connections import ConnectionEnvironment, ConnectionStatus
 from admin_api.domain.ingestion import SourceConfigStatus
 from admin_api.domain.provisioning import PanelUserRole
 from admin_api.domain.tenant import TenantStatus
@@ -70,6 +71,12 @@ class TenantName(BaseModel):
     slug: str
 
 
+class ChannelConnectionState(BaseModel):
+    environment: ConnectionEnvironment
+    status: ConnectionStatus
+    error_code: str | None
+
+
 class ChannelState(BaseModel):
     channel: Channel
     credential_status: CredentialStatus
@@ -77,6 +84,9 @@ class ChannelState(BaseModel):
     ingestion_status: SourceConfigStatus | None = None
     template_version: str | None = Field(
         default=None, description="Null in the older channels, until the next reconciliation."
+    )
+    connection: ChannelConnectionState | None = Field(
+        default=None, description="Null if the channel uses the test format."
     )
 
 

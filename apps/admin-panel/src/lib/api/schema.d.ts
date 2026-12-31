@@ -516,6 +516,42 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/tenants/{tenant_id}/channels/{channel}/connection": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Consultar la conexión real de un canal, sin claves */
+        get: operations["getChannelConnection"];
+        /** Conectar un canal, o reemplazar su conexión */
+        put: operations["connectChannel"];
+        post?: never;
+        /** Desconectar un canal y volver al formato de prueba */
+        delete: operations["disconnectChannel"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/tenants/{tenant_id}/channels/{channel}/connection/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Volver a comprobar la conexión de un canal */
+        post: operations["checkChannelConnection"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/operators": {
         parameters: {
             query?: never;
@@ -892,7 +928,7 @@ export interface components {
          * ChannelChangeAction
          * @enum {string}
          */
-        ChannelChangeAction: "add" | "remove";
+        ChannelChangeAction: "add" | "remove" | "connect" | "disconnect";
         /** ChannelChangeList */
         ChannelChangeList: {
             /** Items */
@@ -933,6 +969,13 @@ export interface components {
             created_at: string;
             /** Finished At */
             finished_at: string | null;
+        };
+        /** ChannelConnectionState */
+        ChannelConnectionState: {
+            environment: components["schemas"]["ConnectionEnvironment"];
+            status: components["schemas"]["ConnectionStatus"];
+            /** Error Code */
+            error_code: string | null;
         };
         /** ChannelCredentialsRequest */
         ChannelCredentialsRequest: {
@@ -1013,6 +1056,8 @@ export interface components {
              * @description Null in the older channels, until the next reconciliation.
              */
             template_version?: string | null;
+            /** @description Null if the channel uses the test format. */
+            connection?: components["schemas"]["ChannelConnectionState"] | null;
         };
         /** CleanupInfo */
         CleanupInfo: {
@@ -1041,6 +1086,80 @@ export interface components {
             medusa_database_name?: string | null;
             /** Redis Db Index */
             redis_db_index?: number | null;
+        };
+        /**
+         * ConnectionEnvironment
+         * @enum {string}
+         */
+        ConnectionEnvironment: "sandbox" | "production";
+        /**
+         * ConnectionRequest
+         * @description Everything, also to replace only one value: what is stored is never shown.
+         */
+        ConnectionRequest: {
+            environment: components["schemas"]["ConnectionEnvironment"];
+            /** Country */
+            country: string;
+            /** Store Id */
+            store_id: string;
+            /** Client Id */
+            client_id: string;
+            /** Client Secret */
+            client_secret: string;
+            /**
+             * Chain Id
+             * @description Only of PedidosYa.
+             */
+            chain_id?: string | null;
+            /**
+             * Webhook Secret
+             * @description Only of PedidosYa. The one of its portal.
+             */
+            webhook_secret?: string | null;
+            /**
+             * Expected Configured At
+             * @description The date that the operator was seeing. Null if there was no connection.
+             */
+            expected_configured_at: string | null;
+        };
+        /**
+         * ConnectionStatus
+         * @enum {string}
+         */
+        ConnectionStatus: "connecting" | "connected" | "credentials_rejected";
+        /** ConnectionView */
+        ConnectionView: {
+            channel: components["schemas"]["Channel"];
+            /**
+             * Webhook Url
+             * @description Where the channel sends its notices.
+             */
+            webhook_url: string;
+            /**
+             * Countries
+             * @description Where this channel can be connected.
+             */
+            countries: string[];
+            /** @description Null if there is no connection. */
+            status: components["schemas"]["ConnectionStatus"] | null;
+            environment: components["schemas"]["ConnectionEnvironment"] | null;
+            /** Country */
+            country: string | null;
+            /** Store Id */
+            store_id: string | null;
+            /** Chain Id */
+            chain_id: string | null;
+            /**
+             * Error Code
+             * @description Of the last check. Null if it was right.
+             */
+            error_code: string | null;
+            /** Checked At */
+            checked_at: string | null;
+            /** Configured At */
+            configured_at: string | null;
+            /** @description The one that has not finished. */
+            change: components["schemas"]["ChannelChangeView"] | null;
         };
         /**
          * CredentialStatus
@@ -1095,7 +1214,7 @@ export interface components {
              * Event Type
              * @enum {string}
              */
-            event_type: "order.created" | "order.status_changed" | "order.cancelled" | "ingestion.failed" | "channel.test";
+            event_type: "order.created" | "order.status_changed" | "order.cancelled" | "ingestion.failed" | "channel.action_failed" | "channel.credentials_rejected" | "channel.test";
             /**
              * Channel
              * @enum {string}
@@ -3296,6 +3415,141 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ChannelChangeView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    getChannelConnection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tenant_id: string;
+                channel: "rappi" | "pedidosya";
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectionView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    connectChannel: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tenant_id: string;
+                channel: "rappi" | "pedidosya";
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConnectionRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChannelChangeView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    disconnectChannel: {
+        parameters: {
+            query?: {
+                /** @description Also with orders that nobody finished. */
+                confirm_open_orders?: boolean;
+            };
+            header?: never;
+            path: {
+                tenant_id: string;
+                channel: "rappi" | "pedidosya";
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChannelChangeView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    checkChannelConnection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tenant_id: string;
+                channel: "rappi" | "pedidosya";
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectionView"];
                 };
             };
             /** @description Validation Error */

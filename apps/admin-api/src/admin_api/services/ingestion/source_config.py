@@ -15,9 +15,11 @@ from admin_api.db.base import utcnow
 from admin_api.domain.channels import Channel, CredentialStatus
 from admin_api.domain.ingestion import ChannelSourceConfig, SourceConfigStatus
 from admin_api.domain.tenant import Tenant, TenantChannel
+from admin_api.integrations.channels.rappi import WEBHOOK_EVENTS
 from admin_api.integrations.protocols import ExternalRef, IntegrationError, medusa_internal_url
 from admin_api.services.channels.queries import unfinished_changes
-from admin_api.services.ingestion.channel_profiles import get_channel_profile
+from admin_api.services.connections.credentials import get_connection
+from admin_api.services.ingestion.channel_profiles import current_profile
 from admin_api.services.licensing.operations import ensure_no_operation
 from admin_api.services.licensing.plans import ensure_room_for_source
 from admin_api.services.licensing.resources import count_enabled_sources
@@ -25,7 +27,7 @@ from admin_api.services.licensing.resources import count_enabled_sources
 logger = get_logger(__name__)
 
 
-def _instant(value: datetime | None) -> datetime | None:
+def instant(value: datetime | None) -> datetime | None:
     """SQLite returns the dates without a time zone."""
     return value.replace(tzinfo=UTC) if value and value.tzinfo is None else value
 
@@ -38,18 +40,36 @@ def route_name_for(tenant_slug: str, channel: Channel) -> str:
     return f"webhook-{tenant_slug}-{channel.value}"
 
 
+def uses_gateway(config: ChannelSourceConfig) -> bool:
+    return current_profile(config.channel, config).through_gateway
+
+
+async def publish_channel_route(
+    stack: Any, *, tenant_slug: str, config: ChannelSourceConfig
+) -> None:
+    if uses_gateway(config):
+        await stack.traefik.upsert_gateway_route(
+            tenant_slug=tenant_slug,
+            channel=config.channel.value,
+            events=WEBHOOK_EVENTS.values(),
+            route_name=config.route_name,
+        )
+        return
+    await stack.traefik.upsert_route(
+        tenant_slug=tenant_slug,
+        channel=config.channel.value,
+        source_url=config.source_url,
+        route_name=config.route_name,
+    )
+
+
 async def publish_tenant_routes(
     stack: Any, *, tenant_slug: str, configs: Iterable[ChannelSourceConfig], tracking: bool
 ) -> None:
     """For a reactivation: the regular synchronization only publishes active tenants."""
     for config in configs:
-        if config.status == SourceConfigStatus.CONFIGURED:
-            await stack.traefik.upsert_route(
-                tenant_slug=tenant_slug,
-                channel=config.channel.value,
-                source_url=config.source_url,
-                route_name=config.route_name,
-            )
+        if uses_gateway(config) or config.status == SourceConfigStatus.CONFIGURED:
+            await publish_channel_route(stack, tenant_slug=tenant_slug, config=config)
     if tracking:
         await stack.traefik.upsert_tracking_route(
             tenant_slug=tenant_slug, upstream_url=medusa_internal_url(tenant_slug)
@@ -102,9 +122,9 @@ async def ensure_source_config(
     endpoint_secret_ref: str | None,
     settings: Settings,
 ) -> ChannelSourceConfig:
-    profile = get_channel_profile(channel)
     template_version = workflow_ref.metadata.get("template_version")
     config = await get_source_config(session, tenant.id, channel)
+    profile = current_profile(channel, config)
     if config is None:
         config = ChannelSourceConfig(
             tenant_id=tenant.id,
@@ -152,7 +172,7 @@ async def _settled_channel(
     if channel in await unfinished_changes(session, tenant_id):
         raise ConflictError(
             code=ErrorCode.CHANNEL_CHANGE_UNFINISHED,
-            detail="The channel is being added or removed",
+            detail="Another change of the channel has not finished",
         )
     config = await get_source_config_or_404(session, tenant_id, channel)
     tenant_channel = await get_tenant_channel(session, tenant_id, channel)
@@ -161,7 +181,7 @@ async def _settled_channel(
     return config, tenant_channel
 
 
-async def _ensure_can_enable(
+async def ensure_can_enable(
     session: AsyncSession, *, tenant: Tenant, config: ChannelSourceConfig, stack: Any
 ) -> None:
     # The other statuses already count for the limit.
@@ -184,16 +204,21 @@ async def configure_channel_source(
     """The expected date is the one that the operator saw. Null if there was no secret yet."""
     tenant = await ensure_no_operation(session, tenant.id)
     config, tenant_channel = await _settled_channel(session, tenant.id, channel)
+    if await get_connection(session, tenant.id, channel) is not None:
+        raise ConflictError(
+            code=ErrorCode.CHANNEL_CONNECTED,
+            detail="The secret of a connected channel is part of its connection",
+        )
     if check_configured_at:
         # The session may have read it before the lock.
         await session.refresh(config)
-        if _instant(config.configured_at) != _instant(expected_configured_at):
+        if instant(config.configured_at) != instant(expected_configured_at):
             raise ConflictError(
                 code=ErrorCode.STALE_DATA,
                 detail="Somebody else changed the secret of this channel",
             )
-    await _ensure_can_enable(session, tenant=tenant, config=config, stack=stack)
-    profile = get_channel_profile(channel)
+    await ensure_can_enable(session, tenant=tenant, config=config, stack=stack)
+    profile = current_profile(channel, config)
     previous_ref = config.hmac_secret_ref
     try:
         secret_ref = await stack.secret_store.put(
@@ -243,7 +268,7 @@ async def enable_channel_source(
         raise IntegrationError(
             "CHANNEL_HMAC_NOT_CONFIGURED", "Channel HMAC secret is not configured"
         )
-    await _ensure_can_enable(session, tenant=tenant, config=config, stack=stack)
+    await ensure_can_enable(session, tenant=tenant, config=config, stack=stack)
     config.status = SourceConfigStatus.CONFIGURED
     await session.commit()
     return config

@@ -307,6 +307,61 @@ class MedusaAdapter:
                 transient=response.status_code >= 500,
             )
 
+    async def report_credentials_rejected(
+        self, instance_ref: ExternalRef, channel: str, *, internal_token: str | None = None
+    ) -> None:
+        response = await self._send(
+            "POST",
+            instance_ref,
+            "/internal/notifications/credentials-rejected",
+            internal_token,
+            json={"channel": channel},
+        )
+        if response.status_code != 202:
+            raise IntegrationError(
+                "CREDENTIALS_REJECTION_NOT_REPORTED",
+                f"Medusa returned HTTP {response.status_code}",
+                transient=response.status_code >= 500,
+            )
+
+    async def count_open_channel_orders(
+        self, instance_ref: ExternalRef, channel: str, *, internal_token: str | None = None
+    ) -> int:
+        """Orders of the real channel that somebody still has to finish."""
+        response = await self._send(
+            "GET", instance_ref, "/internal/orders/open", internal_token, params={"channel": channel}
+        )
+        if response.status_code == 404:
+            raise IntegrationError("MEDUSA_OUTDATED", "Medusa cannot count the open orders")
+        if response.status_code != 200:
+            raise IntegrationError(
+                "MEDUSA_UNAVAILABLE", f"Medusa returned HTTP {response.status_code}", transient=True
+            )
+        return int(response.json()["open"])
+
+    async def compare_channel_orders(
+        self,
+        instance_ref: ExternalRef,
+        channel: str,
+        order_ids: list[str],
+        *,
+        internal_token: str | None = None,
+    ) -> dict[str, Any]:
+        """The orders of the channel that are here, and the open ones without news."""
+        response = await self._send(
+            "POST",
+            instance_ref,
+            "/internal/orders/compare",
+            internal_token,
+            json={"channel": channel, "order_ids": order_ids},
+        )
+        if response.status_code != 200:
+            raise IntegrationError(
+                "MEDUSA_UNAVAILABLE", f"Medusa returned HTTP {response.status_code}", transient=True
+            )
+        result: dict[str, Any] = response.json()
+        return result
+
     def _order_state_error(self, response: httpx.Response) -> IntegrationError:
         if response.status_code >= 500:
             return IntegrationError(

@@ -1,0 +1,17 @@
+{
+  "channel": "pedidosya",
+  "mapping_version": "pedidosya-v1",
+  "currency": "ARS",
+  "store_id": "nbet",
+  "chain_id": "79d3a074-0f4c-44ac-892c-787fdfb04ba1",
+  "answer_minutes": 0,
+  "status_map": {
+    "RECEIVED": "CREATED",
+    "ACCEPTED": "IN_PREPARATION",
+    "READY_FOR_PICKUP": "READY",
+    "DISPATCHED": "IN_TRANSIT",
+    "DELIVERED": "DELIVERED",
+    "CANCELLED": "CANCELLED",
+    "CANCELED": "CANCELLED"
+  }
+}

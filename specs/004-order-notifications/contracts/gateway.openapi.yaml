@@ -314,7 +314,7 @@ components:
         occurred_at: {type: string, format: date-time}
         event_type:
           type: string
-          enum: [order.created, order.status_changed, order.cancelled, ingestion.failed, channel.test]
+          enum: [order.created, order.status_changed, order.cancelled, ingestion.failed, channel.action_failed, channel.credentials_rejected, channel.test]
         channel: {type: string, enum: [in_app, email, sms, telegram]}
         recipient:
           type: object

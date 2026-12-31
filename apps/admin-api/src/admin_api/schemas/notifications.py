@@ -18,7 +18,8 @@ from pydantic import (
 Secret = Annotated[SecretStr, Field(min_length=1, max_length=512)]
 LocalId = Annotated[str, StringConstraints(min_length=1, max_length=64)]
 EventType = Literal[
-    "order.created", "order.status_changed", "order.cancelled", "ingestion.failed", "channel.test"
+    "order.created", "order.status_changed", "order.cancelled", "ingestion.failed",
+    "channel.action_failed", "channel.credentials_rejected", "channel.test",
 ]
 
 

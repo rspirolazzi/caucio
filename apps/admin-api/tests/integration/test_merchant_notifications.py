@@ -226,6 +226,26 @@ async def test_the_failure_route_accepts_only_codes_from_the_platform(tenant) ->
     assert await tenant.connection.fetchval("SELECT count(*) FROM notification_event") == 0
 
 
+async def test_rejected_keys_are_told_once_an_hour(tenant, gateway) -> None:
+    await tenant.turn_on_email("admin")
+    answers = tenant.call(
+        "credentials-rejected",
+        *({"body": {"channel": channel}} for channel in ("rappi", "rappi", "pedidosya")),
+        {"token": "wrong", "body": {"channel": "rappi"}},
+        *({"body": body} for body in (None, {}, {"channel": "A b"}, {"channel": "rappi", "x": 1})),
+    )
+    assert [status for status, _ in answers] == [202] * 3 + [401] + [422] * 4
+    tenant.run("await wakeDispatcher(pool); await dispatch(); emit(1);")
+    assert len(gateway.deliveries) == 2
+    for item, name in zip(
+        sorted(gateway.deliveries, key=lambda item: item["content"]["subject"]),
+        ("PedidosYa", "Rappi"), strict=True,
+    ):
+        assert item["event_type"] == "channel.credentials_rejected"
+        assert name in item["content"]["subject"] and "Pizzería Uno" in item["content"]["body"]
+        assert "{" not in item["content"]["body"] + item["content"]["subject"]
+
+
 async def test_each_person_changes_only_their_own_preference(tenant) -> None:
     answers = tenant.call(
         "me/preferences",

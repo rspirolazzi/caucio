@@ -158,6 +158,48 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/orders/{order_id}/channel-actions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                order_id: components["parameters"]["order_id"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Aceptar, rechazar o cancelar un pedido de un canal conectado
+         * @description Se responde antes de avisarle al canal. El resultado queda en `channel_action`.
+         */
+        post: operations["decideWithChannel"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/orders/{order_id}/channel-actions/{action_id}/retry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                order_id: components["parameters"]["order_id"];
+                action_id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Volver a avisarle al canal lo que no se pudo */
+        post: operations["retryChannelAction"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/orders/{order_id}/tracking-link": {
         parameters: {
             query?: never;
@@ -494,6 +536,71 @@ export interface components {
             created_at: string;
             /** @description Estado del canal sin reconocer o distinto del actual */
             needs_review: boolean;
+            /**
+             * Format: date-time
+             * @description Vencimiento para responder. Nulo si ya se respondió o el canal no tiene
+             */
+            respond_by: string | null;
+            /**
+             * Format: date-time
+             * @description Hora programada
+             */
+            scheduled_for: string | null;
+            /** @description Esta persona puede aceptarlo o rechazarlo ahora */
+            can_answer: boolean;
+            /** @description La última decisión que se tomó con el canal */
+            channel_action: null | (components["schemas"]["ChannelAction"] & {
+                can_retry: boolean;
+            });
+        };
+        ChannelAction: {
+            /** Format: uuid */
+            id: string;
+            /** @enum {string} */
+            kind: "accept" | "reject" | "cancel" | "ready" | "dispatched";
+            /** @enum {string} */
+            status: "pending" | "sending" | "confirmed" | "refused" | "failed" | "obsolete";
+            /** @description Falso si el canal no tiene esa acción o no se enteró */
+            notified: boolean;
+            minutes: number | null;
+            /** @description Código. La aplicación tiene su texto */
+            reason: string | null;
+            author: string | null;
+            error_code: string | null;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            finished_at: string | null;
+        };
+        ChannelReasons: {
+            reasons: {
+                code: string;
+                needs_items: boolean;
+            }[];
+        };
+        ChannelOptions: {
+            accept: {
+                /** @description Nulo si el canal no usa un tiempo */
+                minutes: {
+                    suggested: number;
+                    min: number;
+                    max: number;
+                } | null;
+            } | null;
+            reject: null | components["schemas"]["ChannelReasons"];
+            cancel: null | components["schemas"]["ChannelReasons"];
+        };
+        ChannelDecision: {
+            /** @enum {string} */
+            kind: "accept" | "reject" | "cancel";
+            /** Format: uuid */
+            idempotency_key: string;
+            /** @description Solo al aceptar */
+            minutes?: number;
+            /** @description Al rechazar o cancelar */
+            reason?: string;
+            /** @description Si el motivo los pide */
+            item_ids?: string[];
         };
         OrderPage: {
             items: components["schemas"]["OrderSummary"][];
@@ -505,6 +612,8 @@ export interface components {
         };
         OrderDetail: components["schemas"]["OrderSummary"] & {
             items: {
+                /** @description El del canal */
+                id: string | null;
                 title: string;
                 quantity: number;
                 unit_price: string | null;
@@ -521,12 +630,28 @@ export interface components {
                     [key: string]: unknown;
                 } | null;
             } | null;
+            /** @description Lo que informó el canal sobre la entrega. Un dato ausente no se informó */
+            fulfilment: ({
+                pickup_code?: string;
+                /** @enum {string} */
+                delivery_by?: "channel" | "merchant" | "customer";
+                comments?: string;
+                /** @description Importe a cobrar al entregar */
+                collect_amount?: number;
+                /** @description Quién canceló. Código del canal */
+                cancelled_by?: string;
+                /** @description Código del canal */
+                cancel_reason?: string;
+            } & {
+                [key: string]: unknown;
+            }) | null;
             raw_status: string | null;
+            /** @description Lo último que informó el canal. Con conexión real, solo si hay que revisarlo */
             channel_status: components["schemas"]["StateRef"] | null;
             status_unknown: boolean;
             /** Format: date-time */
             channel_created_at: string | null;
-            /** @description Vacío para read o con el pedido cerrado */
+            /** @description Vacío para read, con el pedido cerrado o mientras se decide con el canal */
             next_states: components["schemas"]["StateRef"][];
             history: {
                 from: components["schemas"]["StateRef"] | null;
@@ -537,6 +662,10 @@ export interface components {
                 /** Format: date-time */
                 occurred_at: string;
             }[];
+            /** @description Lo que se decide con el canal. Nulo si no hay una conexión real o para read */
+            channel_options: null | components["schemas"]["ChannelOptions"];
+            /** @description Las decisiones anteriores a la última, de la más nueva a la más vieja */
+            channel_history: components["schemas"]["ChannelAction"][];
         };
         TransitionRequest: {
             /** @description El estado que la persona estaba viendo */
@@ -573,7 +702,7 @@ export interface components {
             /** Format: uuid */
             id: string;
             /** @enum {string} */
-            type: "order.created" | "order.cancelled" | "ingestion.failed";
+            type: "order.created" | "order.cancelled" | "order.expiring" | "order.modified" | "ingestion.failed" | "channel.action_failed" | "channel.credentials_rejected";
             order_id: string | null;
             order_reference: string | null;
             channel: string | null;
@@ -1101,6 +1230,66 @@ export interface operations {
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
             422: components["responses"]["Invalid"];
+        };
+    };
+    decideWithChannel: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                order_id: components["parameters"]["order_id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChannelDecision"];
+            };
+        };
+        responses: {
+            /** @description Guardado, y en camino al canal */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrderDetail"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            410: components["responses"]["Gone"];
+            422: components["responses"]["Invalid"];
+        };
+    };
+    retryChannelAction: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                order_id: components["parameters"]["order_id"];
+                action_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description En camino otra vez */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrderDetail"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            410: components["responses"]["Gone"];
         };
     };
     getTrackingLink: {

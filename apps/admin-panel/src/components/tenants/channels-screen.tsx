@@ -14,13 +14,14 @@ import { request } from "@/lib/api/client";
 import { ApiError } from "@/lib/api/errors";
 import { useResource } from "@/lib/api/use-resource";
 import { blocked } from "@/lib/blocked";
-import { type ChannelChange, type ChannelState, isUnfinished } from "@/lib/channels";
+import { canConnect, type ChannelChange, type ChannelState, isUnfinished } from "@/lib/channels";
 import { labelOf } from "@/lib/labels";
 import { failureText } from "@/lib/provisioning";
 import { AdminOnly } from "@/lib/session";
 import { CHANNELS, isProvisioned } from "@/lib/tenants";
+import { ConnectDialog, DisconnectDialog } from "./channel-connection";
 import { AddDialog, DisableDialog, RemoveDialog, SecretDialog } from "./channel-dialogs";
-import { ChannelStatus } from "./channel-status";
+import { ChannelStatus, ConnectionProblem, ConnectionStatus } from "./channel-status";
 import { useLicense } from "./license";
 import { useTenant } from "./tenant-frame";
 
@@ -112,7 +113,13 @@ function Unfinished({ change, refresh, follow, blockedBy }: Actions & { change: 
   );
 }
 
-const DIALOGS = { secret: SecretDialog, disable: DisableDialog, remove: RemoveDialog };
+const DIALOGS = {
+  secret: SecretDialog,
+  connect: ConnectDialog,
+  disconnect: DisconnectDialog,
+  disable: DisableDialog,
+  remove: RemoveDialog,
+};
 
 type CardProps = Actions & {
   channel: ChannelState;
@@ -133,9 +140,22 @@ function ChannelActions({ channel, change, last, ...actions }: CardProps) {
       }),
     refresh,
   );
+  const [answered, setAnswered] = useState(false);
+  const check = useAction(
+    () =>
+      request("post", "/admin/tenants/{tenant_id}/channels/{channel}/connection/check", {
+        path: { tenant_id: tenant.tenant_id, channel: channel.channel as "rappi" | "pedidosya" },
+      }).then(() => setAnswered(true)),
+    refresh,
+  );
   // A half added channel can only be removed. The rest needs what was not created.
   const settled = !change && channel.ingestion_status !== null;
-  const removable = !change || (change.action === "add" && change.status === "incomplete");
+  const incomplete = change?.status === "incomplete";
+  const removable = !change || incomplete;
+  const connected = channel.connection !== null;
+  // What was not connected can be tried with other data, or undone.
+  const halfConnected = incomplete && change.action === "connect";
+  const connectable = canConnect(channel.channel) && (settled || halfConnected);
   const hasSecret = channel.credential_status === "configured";
   const disabled = channel.ingestion_status === "disabled";
   if (open && blockedBy) setOpen(null);
@@ -143,11 +163,53 @@ function ChannelActions({ channel, change, last, ...actions }: CardProps) {
   return (
     <AdminOnly>
       {enable.error && <ErrorNotice title={t("enableChannel.failed")} error={enable.error} />}
+      {check.error && (
+        <ErrorNotice title={t("connection.notChecked", { channel: name })} error={check.error} />
+      )}
+      <p role="status">
+        {answered &&
+          !check.busy &&
+          !check.error &&
+          channel.connection?.status === "connected" &&
+          !channel.connection.error_code &&
+          t("connection.checked", { channel: name })}
+      </p>
       {(settled || removable) && (
         <div className="actions">
-          {settled && (
+          {connectable && (
             <Button
-              variant={hasSecret ? "secondary" : "primary"}
+              variant={connected ? "secondary" : "primary"}
+              aria-label={t(connected ? "connection.replaceSubmit" : "connection.submit", {
+                channel: name,
+              })}
+              {...blocked(blockedBy, () => setOpen("connect"))}
+            >
+              {t(connected ? "connection.replace" : "connection.open")}
+            </Button>
+          )}
+          {settled && connected && (
+            <Button
+              variant="secondary"
+              busy={check.busy}
+              aria-label={t("connection.checkOf", { channel: name })}
+              {...blocked(blockedBy, () => void check.run())}
+            >
+              {t("connection.check")}
+            </Button>
+          )}
+          {connectable && connected && (
+            <Button
+              variant="secondary"
+              aria-label={t("disconnect.submit", { channel: name })}
+              {...blocked(blockedBy, () => setOpen("disconnect"))}
+            >
+              {t("disconnect.open")}
+            </Button>
+          )}
+          {/* A connected channel has its own keys instead. */}
+          {settled && !connected && (
+            <Button
+              variant={hasSecret || connectable ? "secondary" : "primary"}
               aria-label={t(hasSecret ? "secret.changeOf" : "secret.loadOf", { channel: name })}
               {...blocked(blockedBy, () => setOpen("secret"))}
             >
@@ -219,7 +281,9 @@ function ChannelCard(props: CardProps) {
         change ? (
           <Status
             tone={CHANGE_TONES[change.status]}
-            label={t(change.status === "incomplete" ? "channelStatus.halfAdded" : "channelStatus.adding")}
+            label={t(
+              `channelStatus.${change.status === "incomplete" ? "half" : "now"}.${change.action}`,
+            )}
           />
         ) : (
           <ChannelStatus status={channel.ingestion_status} />
@@ -227,10 +291,17 @@ function ChannelCard(props: CardProps) {
       }
     >
       {change ? (
-        <Unfinished change={change} {...props} />
+        <>
+          {channel.connection && <ConnectionStatus connection={channel.connection} />}
+          <Unfinished change={change} {...props} />
+        </>
       ) : (
         <Details
           items={[
+            [
+              t("channels.connection"),
+              <ConnectionStatus key="connection" connection={channel.connection} />,
+            ],
             [
               t("channels.address"),
               channel.webhook_url ? (
@@ -257,8 +328,13 @@ function ChannelCard(props: CardProps) {
           ]}
         />
       )}
+      {!change && <ConnectionProblem {...channel} />}
       {!change && channel.ingestion_status === "pending_credentials" && (
-        <p>{t("channels.register", { channel: name })}</p>
+        <p>
+          {t(canConnect(channel.channel) ? "channels.connect" : "channels.register", {
+            channel: name,
+          })}
+        </p>
       )}
       <ChannelActions {...props} />
     </Card>
@@ -399,9 +475,7 @@ export function TenantChannels() {
                         <Status
                           tone={CHANGE_TONES[change.status]}
                           label={t(
-                            change.status === "incomplete"
-                              ? "channelStatus.halfRemoved"
-                              : "channelStatus.removing",
+                            `channelStatus.${change.status === "incomplete" ? "half" : "now"}.remove`,
                           )}
                         />
                       }

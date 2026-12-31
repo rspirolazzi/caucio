@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from admin_api.domain.channels import Channel
-from admin_api.services.ingestion.channel_profiles import get_channel_profile
+from admin_api.services.ingestion.channel_profiles import TEST_FORMAT, get_channel_profile
 from tests.node_helpers import run_workflow_node, template_path
 
 
@@ -23,7 +23,7 @@ def _normalize(body: dict) -> dict:
 
 
 def test_profile_documents_status_map_and_required_fields() -> None:
-    profile = get_channel_profile(Channel.RAPPI)
+    profile = get_channel_profile(Channel.RAPPI, TEST_FORMAT)
     assert profile.verifier_header == "X-Test-Signature"
     assert profile.verifier_hash == "sha256"
     assert profile.verifier_encoding == "hex"

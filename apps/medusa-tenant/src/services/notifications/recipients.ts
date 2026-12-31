@@ -67,15 +67,22 @@ export function identityKey(
 /**
  * Link the order to its consumer and keep the last valid contact. An order never
  * changes consumer. It must run inside a transaction, because it locks the order.
+ *
+ * With `onlyIdentified`, it does not create one for a real channel that hides its buyer: there is
+ * nobody to notify. The merchant can still share a link, and then the order needs its consumer.
  */
 export async function attachConsumer(
   client: PoolClient,
-  order: { id: string; channel: string | null; customer: OrderCustomer | null }
+  order: { id: string; channel: string | null; customer: OrderCustomer | null },
+  { onlyIdentified = false } = {}
 ): Promise<string | null> {
   const email = normalizeDestination("email", text(order.customer?.email))
   const phone = normalizeDestination("sms", text(order.customer?.phone))
-  const locked = await client.query<{ notification_consumer_id: string | null }>(
-    `SELECT notification_consumer_id FROM "order" WHERE id = $1 FOR UPDATE`,
+  const locked = await client.query<{
+    notification_consumer_id: string | null
+    channel_contract: string | null
+  }>(
+    `SELECT notification_consumer_id, channel_contract FROM "order" WHERE id = $1 FOR UPDATE`,
     [order.id]
   )
   const current = locked.rows[0]?.notification_consumer_id
@@ -90,6 +97,8 @@ export async function attachConsumer(
     }
     return current
   }
+  const identified = Boolean(email || phone || text(order.customer?.external_id))
+  if (onlyIdentified && locked.rows[0]?.channel_contract && !identified) return null
   const saved = await client.query<{ id: string }>(
     `INSERT INTO notification_consumer (identity_key, email, phone)
      VALUES ($1, $2, $3)

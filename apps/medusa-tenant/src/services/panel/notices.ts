@@ -3,7 +3,14 @@ import { type Cursor, cursorTime, writeCursor } from "../../lib/panel-routes"
 
 export interface Notice {
   id: string
-  type: "order.created" | "order.cancelled" | "ingestion.failed"
+  type:
+    | "order.created"
+    | "order.cancelled"
+    | "order.expiring"
+    | "order.modified"
+    | "ingestion.failed"
+    | "channel.action_failed"
+    | "channel.credentials_rejected"
   order_id: string | null
   order_reference: string | null
   channel: string | null

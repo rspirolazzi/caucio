@@ -67,3 +67,20 @@ def test_local() -> None:
     assert settings.admin_panel_origin == "http://admin.localhost:8080"
     with pytest.raises(ValidationError, match="DEV_BEARER_TOKEN is required"):
         load(app_env="local", auth_mode="dev", dev_bearer_token=None)
+
+
+@pytest.mark.parametrize("name", ["channel_sandbox_rappi_url", "channel_sandbox_pedidosya_url"])
+def test_simulator_only_outside_production(name: str) -> None:
+    simulator = {name: "http://channel-simulator:8000"}
+    with pytest.raises(ValidationError, match=f"{name.upper()} is not allowed"):
+        load(**simulator)
+    with pytest.raises(ValidationError, match="is not allowed"):
+        load(app_env="Production", **simulator)
+    assert getattr(load(app_env="local", **simulator), name) == simulator[name]
+
+
+def test_time_to_answer() -> None:
+    settings = load()
+    assert (settings.rappi_answer_minutes, settings.pedidosya_answer_minutes) == (4, 0)
+    with pytest.raises(ValidationError, match="rappi_answer_minutes"):
+        load(rappi_answer_minutes=-1)

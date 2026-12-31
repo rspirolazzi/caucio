@@ -1,13 +1,10 @@
-import { Pool } from "pg"
-import { buildDatabaseUrl } from "../lib/db"
+import { pool } from "../lib/pool"
 import { deleteOldActivity } from "../lib/panel-activity"
 import { deleteOldSessions } from "../lib/panel-session"
 import { applyRetention } from "../services/notifications/retention"
 
-const pool = new Pool({ connectionString: buildDatabaseUrl(), max: 1 })
-
 export default async function cleanNotifications(): Promise<void> {
-  const { events, contacts } = await applyRetention(pool)
+  const { events, contacts, orphans } = await applyRetention(pool)
   const sessions = await deleteOldSessions(pool)
   const activity = await deleteOldActivity(pool)
   console.log(
@@ -16,6 +13,7 @@ export default async function cleanNotifications(): Promise<void> {
       tenant_id: process.env.TENANT_ID,
       events,
       contacts,
+      orphans,
       sessions,
       activity,
     })

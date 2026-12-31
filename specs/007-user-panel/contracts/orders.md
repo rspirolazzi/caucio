@@ -9,7 +9,9 @@
 2. Si esa clave ya se aplicó, responde el pedido actual sin repetir nada.
 3. Si el pedido ya no está en `from_status`: `409 ORDER_CHANGED`. La aplicación muestra el actual y no reenvía.
 4. Solo valen los pasos de la versión del pedido. `next_states` ya viene filtrado por ellos y por el rol.
-5. Nada de esto se informa al canal de venta.
+5. Nada de esto se informa al canal de venta, salvo en los pedidos de un canal conectado (SPEC-007). En ellos, salir de `CREATED` y
+   cancelar solo se hace con una acción del canal: `409 CHANNEL_ACTION_REQUIRED`. Ver
+   [channel-actions.md](../../008-channel-integrations/contracts/channel-actions.md).
 6. La clave se comprueba antes que `from_status`: un reintento que llega tarde encuentra el pedido ya movido y no es un
    conflicto. `from_status` y `to_status` iguales: `422 INVALID_REQUEST`.
 
@@ -47,7 +49,8 @@ fila, se ve solo en el detalle, para no marcar pedidos normales.
 
 - Se crean con el hecho, en la misma transacción, para cada `admin` y `write` vigente. No dependen del servicio de
   notificaciones.
-- Tipos: `order.created`, `order.cancelled` e `ingestion.failed`. Este último se agrupa por canal, causa y hora, y su
+- Tipos: `order.created`, `order.cancelled` e `ingestion.failed`, más los de los canales conectados, en
+  [channel-actions.md](../../008-channel-integrations/contracts/channel-actions.md#avisos-nuevos). `ingestion.failed` se agrupa por canal, causa y hora, y su
   cantidad puede crecer sin generar otro aviso.
 - Un aviso propio, por ejemplo cancelar un pedido, nace leído para su autor.
 - `up_to` marca como leídos hasta ese aviso inclusive. Uno que entre mientras tanto sigue sin leer.

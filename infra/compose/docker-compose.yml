@@ -142,7 +142,7 @@ services:
     user: root
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
-      - ../../automation/n8n/templates:/app/automation/n8n/templates:ro
+      - ../../automation/n8n:/app/automation/n8n:ro
       - admin-secrets:/app/secrets
       - traefik-dynamic:/app/traefik-dynamic
     command: ["celery", "-A", "admin_api.workers.celery_app", "worker", "-B", "-Q", "provisioning", "--loglevel=INFO", "--concurrency=1"]
@@ -157,10 +157,25 @@ services:
     depends_on: *admin-worker-dependencies
     networks: [platform]
     volumes:
-      - ../../automation/n8n/templates:/app/automation/n8n/templates:ro
+      - ../../automation/n8n:/app/automation/n8n:ro
       - admin-secrets:/app/secrets
       - traefik-dynamic:/app/traefik-dynamic
     command: ["celery", "-A", "admin_api.workers.celery_app", "worker", "-Q", "licensing", "--loglevel=INFO", "--concurrency=1"]
+
+  # Asks the channels for the orders whose notice was lost. It has no Docker access either.
+  admin-channel-worker:
+    build:
+      context: ../../apps/admin-api
+      dockerfile: Dockerfile
+    env_file: ../../apps/admin-api/.env
+    environment: *admin-worker-environment
+    depends_on: *admin-worker-dependencies
+    networks: [platform]
+    volumes:
+      - ../../automation/n8n:/app/automation/n8n:ro
+      - admin-secrets:/app/secrets:ro
+      - traefik-dynamic:/app/traefik-dynamic
+    command: ["celery", "-A", "admin_api.workers.celery_app", "worker", "-Q", "channels", "--loglevel=INFO", "--concurrency=1"]
 
   # Integration profile: docker compose --profile integrations up -d
   traefik:
@@ -178,6 +193,55 @@ services:
     volumes:
       - traefik-dynamic:/dynamic:ro
     networks: [platform]
+
+  # Without published ports: Traefik serves only the notices of the channels. It has the code of
+  # the API, but restarting the API does not affect it.
+  channel-gateway:
+    profiles: ["integrations"]
+    build:
+      context: ../../apps/admin-api
+      dockerfile: Dockerfile
+    env_file: ../../apps/admin-api/.env
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_PLATFORM_USER:-admin_api}:${POSTGRES_PLATFORM_PASSWORD}@postgres-platform:5432/platform
+      REDIS_URL: redis://redis:6379/0
+      WEBHOOKS_HOST: ${WEBHOOKS_HOST:-webhooks.localhost}
+      CONVOY_INTERNAL_URL: ${CONVOY_INTERNAL_URL:-http://convoy:5005}
+    depends_on:
+      postgres-platform:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks: [platform]
+    volumes:
+      - admin-secrets:/app/secrets:ro
+    command: ["uvicorn", "admin_api.gateway_main:app", "--host", "0.0.0.0", "--port", "8000"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+
+  # Imitates Rappi and PedidosYa. Only for tests and demos, never next to real merchants.
+  channel-simulator:
+    profiles: ["simulator"]
+    build:
+      context: ../../apps/channel-simulator
+      dockerfile: Dockerfile
+    environment:
+      # The public address of the notices only exists for the browser of this host.
+      DELIVER_TO: http://traefik
+      RAPPI_EXPIRY_SECONDS: ${SIMULATOR_RAPPI_EXPIRY_SECONDS:-240}
+      RAPPI_PING_SECONDS: ${SIMULATOR_RAPPI_PING_SECONDS:-60}
+    networks: [platform]
+    ports:
+      # Only for this host: whoever reaches it can create orders.
+      - "127.0.0.1:8090:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
 
   tracking-page:
     profiles: ["integrations"]

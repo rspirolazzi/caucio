@@ -1,0 +1,179 @@
+openapi: 3.1.0
+info:
+  title: Channel gateway (internal)
+  version: 1.0.0
+  description: >
+    Called by the Medusa of each merchant, with its own token. The tenant always comes from the
+    token. It is not published by Traefik.
+servers:
+  - url: http://channel-gateway:8000
+security:
+  - gatewayToken: []
+paths:
+  /internal/channels/{channel}/orders/{external_order_id}/actions:
+    post:
+      operationId: sendChannelAction
+      summary: Tell the channel what the merchant decided
+      description: Repeating the same action is safe. The gateway asks the channel first when `attempt` is over 1.
+      parameters:
+        - $ref: "#/components/parameters/Channel"
+        - $ref: "#/components/parameters/ExternalOrderId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ActionRequest"
+      responses:
+        "200":
+          description: The channel answered, or it has no such action
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ActionResult"
+        "401":
+          $ref: "#/components/responses/Error"
+        "409":
+          description: "`CHANNEL_NOT_CONNECTED` or `TENANT_SUSPENDED`"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "422":
+          $ref: "#/components/responses/Error"
+        "503":
+          description: "`CHANNEL_UNAVAILABLE`, `CHANNEL_RATE_LIMITED` or `CHANNEL_CREDENTIALS_REJECTED`"
+          headers:
+            Retry-After:
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /internal/channels/{channel}/orders/{external_order_id}:
+    get:
+      operationId: getChannelOrder
+      summary: State of an order in the channel
+      parameters:
+        - $ref: "#/components/parameters/Channel"
+        - $ref: "#/components/parameters/ExternalOrderId"
+      responses:
+        "200":
+          description: Last known state in the channel
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ChannelOrder"
+        "401":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+        "503":
+          $ref: "#/components/responses/Error"
+components:
+  securitySchemes:
+    gatewayToken:
+      type: apiKey
+      in: header
+      name: X-Notifications-Token
+      description: The token that the merchant already uses for the notifications
+  parameters:
+    Channel:
+      name: channel
+      in: path
+      required: true
+      schema:
+        type: string
+        enum: [rappi, pedidosya]
+    ExternalOrderId:
+      name: external_order_id
+      in: path
+      required: true
+      schema:
+        type: string
+        pattern: "^[A-Za-z0-9-]{1,64}$"
+  responses:
+    Error:
+      description: Error with its code
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+  schemas:
+    ActionRequest:
+      type: object
+      additionalProperties: false
+      required: [action_id, attempt, kind, delivery_by]
+      properties:
+        action_id:
+          type: string
+          format: uuid
+        attempt:
+          type: integer
+          minimum: 1
+        requested_at:
+          type: string
+          format: date-time
+          description: When the person did it. Only for the metrics
+        kind:
+          type: string
+          enum: [accept, reject, cancel, ready, dispatched]
+        delivery_by:
+          type: string
+          enum: [channel, merchant, customer]
+        minutes:
+          type: integer
+          minimum: 1
+          maximum: 240
+        reason:
+          type: string
+          maxLength: 64
+        item_ids:
+          type: array
+          description: Products with a problem, by their id in the channel
+          maxItems: 100
+          items:
+            type: string
+            maxLength: 64
+        items:
+          type: array
+          description: Only for PedidosYa, as they were received
+          maxItems: 200
+          items:
+            type: object
+    ActionResult:
+      type: object
+      required: [result, notified]
+      properties:
+        result:
+          type: string
+          enum: [confirmed, refused]
+        notified:
+          type: boolean
+          description: False when the channel has no such action
+        raw_status:
+          type: string
+        status:
+          type: string
+          description: Canonical state, when the action was refused
+        error_code:
+          type: string
+    ChannelOrder:
+      type: object
+      required: [raw_status]
+      properties:
+        raw_status:
+          type: string
+        status:
+          type: [string, "null"]
+    Error:
+      type: object
+      required: [code]
+      properties:
+        code:
+          type: string
+        message:
+          type: string

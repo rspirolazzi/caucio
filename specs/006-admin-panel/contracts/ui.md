@@ -12,7 +12,7 @@
 | `/tenants/new` | Alta | 3 |
 | `/tenants/{id}` | Resumen: datos, avance del alta, salud y referencias | 2, 3 |
 | `/tenants/{id}/license` | Plan, suspensión, reactivación, pasos e historial | 4 |
-| `/tenants/{id}/channels` | Canales, dirección, plantilla, secreto y cambios | 5 |
+| `/tenants/{id}/channels` | Canales, conexión real o formato de prueba, dirección, plantilla, secreto y cambios | 5 |
 | `/tenants/{id}/users` | Usuarios y contraseñas temporales | 6 |
 | `/tenants/{id}/ingestion` | Cantidades, entregas y alertas | 7 |
 | `/tenants/{id}/order-states` | Estados de pedido, solo consulta | 2 |
@@ -23,7 +23,7 @@
 
 1. **Permisos**: con rol de lectura no se muestran acciones. La API las rechaza de todos modos.
 2. **Confirmaciones**: nombran lo afectado, explican la consecuencia y el botón dice la acción, por ejemplo
-   "Suspender Pizzería Sur". Nunca "Aceptar". Se piden para suspender, reactivar, quitar o desactivar un canal,
+   "Suspender Pizzería Sur". Nunca "Aceptar". Se piden para suspender, reactivar, quitar, desactivar o desconectar un canal,
    revocar un usuario y desactivar o restablecer un operador.
 3. **Suspender** exige motivo y escribir el nombre del comercio.
 4. **Envíos**: el botón se desactiva mientras espera. El alta usa una clave de idempotencia que se conserva

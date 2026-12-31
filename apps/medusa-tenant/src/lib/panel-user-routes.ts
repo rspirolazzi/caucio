@@ -1,12 +1,10 @@
 import type { MedusaRequest, MedusaResponse } from "@medusajs/framework/http"
-import { Pool } from "pg"
-import { buildDatabaseUrl } from "./db"
+import type { Pool } from "pg"
+import { pool } from "./pool"
 import { authorizeInternal } from "./internal-auth"
 import { exactBody } from "./notification-routes"
 import { PANEL_ROLES, type PanelRole, UUID } from "./panel-actor"
 import { PanelUserError } from "./panel-users"
-
-const pool = new Pool({ connectionString: buildDatabaseUrl() })
 
 type Handler = (context: { pool: Pool; req: MedusaRequest; res: MedusaResponse }) => Promise<void>
 

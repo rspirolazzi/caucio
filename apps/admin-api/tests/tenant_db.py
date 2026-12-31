@@ -51,7 +51,7 @@ async def tenant_database(postgres_container):
         await connection.execute(
             """INSERT INTO "order" (id, channel, canonical_status) VALUES ('old', 'rappi', 'READY')"""
         )
-        for number in (2, 3, 4, 5, 6):
+        for number in (2, 3, 4, 5, 6, 7):
             for statement in tenant_statements(number):
                 await connection.execute(statement)
         yield connection, connection_url

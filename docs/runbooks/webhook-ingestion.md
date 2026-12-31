@@ -1,8 +1,8 @@
 # Runbook — Ingesta de webhooks de pedidos
 
 **Alcance:** SPEC-002. Aplica a operadores administradores y al equipo de operación del control
-plane `apps/admin-api`. La normalización definitiva de cada partner y los estados custom pertenecen
-a SPEC-003/SPEC-007.
+plane `apps/admin-api`. Rappi y PedidosYa conectados con sus claves reales usan otro camino y otra firma:
+[channel-integrations.md](channel-integrations.md). Lo que sigue vale para el formato de prueba y los demás canales.
 
 ## 1. Topología
 
@@ -40,7 +40,7 @@ Canal (firma) ──POST──> https://webhooks.{dominio}/webhooks/{slug}/{cana
    primera vez) y agrega, por canal: source HTTP, endpoint con URL de n8n, subscription y workflow de
    n8n, más una `ChannelSourceConfig` en `pending_credentials`. La credencial de n8n es una por tenant.
    Los nombres empiezan con el slug del tenant.
-4. Cargar el secreto real del canal en la pestaña **Canales** del [Panel Admin](admin-panel.md#canales). La API
+4. Cargar el secreto del canal en la pestaña **Canales** del [Panel Admin](admin-panel.md#canales). La API
    equivalente usa la sesión de un operador administrador; el token fijo vale solo con `APP_ENV=local`:
 
 ```http
@@ -77,7 +77,7 @@ idempotente: repetir el `PUT` reemplaza el valor, actualiza Convoy y borra el se
 
 - La firma del canal se verifica en Convoy en el ingreso, antes de encolar. El perfil de prueba usa
   `X-Test-Signature`, HMAC-SHA256 hexadecimal, idempotencia `request.body.event_id` y estados de
-  prueba; los perfiles reales se agregan en SPEC-007.
+  prueba. Los de Rappi y PedidosYa están en `services/ingestion/channel_profiles.py`, con el nombre `<canal>-v1`.
 - Convoy se crea con firma de proyecto `X-Convoy-Signature`, `SHA256`, `hex` (simple o avanzada
   `t=<unix>,v1=<hex>`). El workflow valida HMAC-SHA256 del body crudo (o de
   `{timestamp},{body}` para firma avanzada) con el secreto del endpoint

@@ -37,7 +37,7 @@ async def test_signed_webhook_reaches_workflow_and_persists_one_order(fake_stack
             "currency": "ars",
         },
     }
-    raw = json.dumps(payload)
+    raw = json.dumps(payload, separators=(",", ":"))
     signature = hmac.new(
         ENDPOINT_SECRET.encode(), raw.encode(), hashlib.sha256
     ).hexdigest()
@@ -54,8 +54,9 @@ async def test_signed_webhook_reaches_workflow_and_persists_one_order(fake_stack
     verified = run_workflow_node(
         template_path(CHANNEL),
         "Verify Convoy signature",
-        {"body": raw, "headers": {"x-convoy-signature": f"sha256={signature}"}},
+        {"body": payload, "headers": {"x-convoy-signature": f"sha256={signature}"}},
         replacements=_replacements(),
+        raw_body=raw.encode(),
     )
     assert verified[0]["json"]["signature_valid"] is True
     normalized = run_workflow_node(

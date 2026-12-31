@@ -2,7 +2,7 @@ import { readDate, readLimit, readList, readSearch } from "../../../lib/panel-qu
 import { panelRoute, readCursor } from "../../../lib/panel-routes"
 import { listOrders } from "../../../services/panel/orders"
 
-export const GET = panelRoute("read", async ({ pool, req, res }) => {
+export const GET = panelRoute("read", async ({ pool, req, res, session }) => {
   const query = req.query as Record<string, unknown>
   res.json(
     await listOrders(pool, {
@@ -13,6 +13,6 @@ export const GET = panelRoute("read", async ({ pool, req, res }) => {
       search: readSearch(req),
       limit: readLimit(query, 200),
       cursor: readCursor(query.cursor),
-    })
+    }, session.user.role)
   )
 })

@@ -5,6 +5,9 @@ import hmac
 import json
 import time
 
+import pytest
+
+from admin_api.domain.channels import Channel
 from tests.node_helpers import run_workflow_node, template_path
 
 TENANT = "cliente-demo"
@@ -31,6 +34,8 @@ def test_n8n_first_node_accepts_only_matching_tenant_channel() -> None:
         replacements=replacements(),
     )
     assert correct[0]["json"]["path_valid"] is True
+    # The next node needs the original body.
+    assert "data" in correct[0]["binary"]
     wrong = run_workflow_node(
         template_path(CHANNEL),
         "Validate tenant",
@@ -40,61 +45,50 @@ def test_n8n_first_node_accepts_only_matching_tenant_channel() -> None:
     assert wrong[0]["json"]["path_valid"] is False
 
 
-def test_n8n_convoy_signature_is_checked_before_medusa_call() -> None:
-    body = json.dumps({"event_id": "evt-1", "order": {"external_order_id": "R-1"}})
-    signature = hmac.new(
-        ENDPOINT_SECRET.encode(), body.encode(), hashlib.sha256
-    ).hexdigest()
-    valid = run_workflow_node(
-        template_path(CHANNEL),
-        "Verify Convoy signature",
-        {
-            "body": body,
-            "headers": {"x-convoy-signature": f"sha256={signature}"},
-        },
-        replacements=replacements(),
-    )
-    assert valid[0]["json"]["signature_valid"] is True
-    invalid = run_workflow_node(
-        template_path(CHANNEL),
-        "Verify Convoy signature",
-        {
-            "body": body,
-            "headers": {"x-convoy-signature": "sha256=deadbeef"},
-        },
-        replacements=replacements(),
-    )
-    assert invalid[0]["json"]["signature_valid"] is False
+# As Convoy signs it, and the same body with spaces, as a channel may send it.
+SIGNED = (
+    r'{"event_id":"Ñ \u00f1 \/ </b> & \"a , b\" \\","items":[{"qty":2.0}],"total":184.10,"id":9007199254740993}'
+)
+SPACED = SIGNED.replace('":', '" :\t').replace(',"', ',\r\n  "')
 
-    timestamp = str(int(time.time()))
-    advanced_signature = hmac.new(
-        ENDPOINT_SECRET.encode(), f"{timestamp},{body}".encode(), hashlib.sha256
-    ).hexdigest()
-    advanced = run_workflow_node(
-        template_path(CHANNEL),
-        "Verify Convoy signature",
-        {
-            "body": body,
-            "headers": {
-                "x-convoy-signature": f"t={timestamp},v1={advanced_signature}"
-            },
-        },
-        replacements=replacements(),
-    )
-    assert advanced[0]["json"]["signature_valid"] is True
-    stale = run_workflow_node(
-        template_path(CHANNEL),
-        "Verify Convoy signature",
-        {
-            "body": body,
-            "headers": {
-                "x-convoy-signature": "t=1700000000,v1=deadbeef"
-            },
-        },
-        replacements=replacements(),
-    )
-    assert stale[0]["json"]["signature_valid"] is False
 
+def sign(body: str, *, timestamp: int | None = None) -> str:
+    material = body if timestamp is None else f"{timestamp},{body}"
+    digest = hmac.new(ENDPOINT_SECRET.encode(), material.encode(), hashlib.sha256).hexdigest()
+    return f"sha256={digest}" if timestamp is None else f"t={timestamp},v1={digest}"
+
+
+def accepts(raw: str, signature: str, channel: str = CHANNEL) -> bool:
+    result = run_workflow_node(
+        template_path(channel),
+        "Verify Convoy signature",
+        {"body": json.loads(raw), "headers": {"x-convoy-signature": signature}},
+        replacements=replacements(),
+        raw_body=raw.encode(),
+    )
+    return result[0]["json"]["signature_valid"]
+
+
+@pytest.mark.parametrize("channel", [item.value for item in Channel])
+def test_signature_of_the_original_body(channel: str) -> None:
+    signature = sign(SIGNED, timestamp=int(time.time()))
+    assert accepts(SIGNED, signature, channel)
+    assert accepts(SPACED, signature, channel)
+
+
+def test_rejected_signatures() -> None:
+    now = int(time.time())
+    signature = sign(SIGNED, timestamp=now)
+    assert accepts(SIGNED, sign(SIGNED))
+    assert not accepts(SIGNED.replace("184.10", "984.10"), signature)
+    # A space inside a string is part of the data.
+    assert not accepts(SIGNED.replace("a , b", "a, b"), signature)
+    assert not accepts(SIGNED, sign(SIGNED, timestamp=now - 400))
+    assert not accepts(SIGNED, "sha256=deadbeef")
+    assert not accepts(SIGNED, "")
+
+
+def test_order_of_the_nodes() -> None:
     workflow = json.loads(template_path(CHANNEL).read_text(encoding="utf-8"))
     nodes = {node["name"]: node for node in workflow["nodes"]}
     assert nodes["Respond 403"]["parameters"]["options"]["responseCode"] == 403

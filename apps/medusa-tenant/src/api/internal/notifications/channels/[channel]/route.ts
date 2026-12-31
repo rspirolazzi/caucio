@@ -1,10 +1,7 @@
 import type { MedusaRequest, MedusaResponse } from "@medusajs/framework/http"
-import { Pool } from "pg"
-import { buildDatabaseUrl } from "../../../../../lib/db"
+import { pool } from "../../../../../lib/pool"
 import { asAdmin, exactBody } from "../../../../../lib/notification-routes"
 import { parseChannel, setChannelEnabled } from "../../../../../services/notifications/channels"
-
-const pool = new Pool({ connectionString: buildDatabaseUrl() })
 
 export async function PATCH(req: MedusaRequest, res: MedusaResponse): Promise<void> {
   await asAdmin(pool, req, res, async (actor) => {

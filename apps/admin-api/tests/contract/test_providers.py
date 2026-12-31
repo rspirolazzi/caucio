@@ -14,6 +14,9 @@ from admin_api.integrations.keygate import KeygateAdapter
 from admin_api.integrations.medusa import MedusaAdapter
 from admin_api.integrations.n8n import N8nAdapter
 from admin_api.integrations.protocols import IntegrationError, ProvisioningContext
+from admin_api.services.ingestion.channel_profiles import TEST_FORMAT, get_channel_profile
+
+PROFILE = get_channel_profile(Channel.RAPPI, TEST_FORMAT)
 
 
 def context(*, channels: list[Channel] | None = None) -> ProvisioningContext:
@@ -170,7 +173,7 @@ async def test_n8n_adapter_clones_workflow_template() -> None:
     activate = respx.post(f"{workflows}/workflow-1/activate").mock(
         return_value=httpx.Response(200, json={"id": "workflow-1", "active": True})
     )
-    workflow = await n8n_adapter().ensure_workflow(Channel.RAPPI, context())
+    workflow = await n8n_adapter().ensure_workflow(Channel.RAPPI, context(), profile=PROFILE)
     assert workflow.external_id == "workflow-1"
     assert workflow.metadata["template_version"]
     assert activate.called
@@ -200,7 +203,8 @@ async def test_n8n_adapter_updates_its_own_workflow_and_credential() -> None:
         return_value=httpx.Response(200, json={"id": "2"})
     )
     adapter = n8n_adapter()
-    assert (await adapter.ensure_workflow(Channel.RAPPI, context())).external_id == "1"
+    workflow = await adapter.ensure_workflow(Channel.RAPPI, context(), profile=PROFILE)
+    assert workflow.external_id == "1"
     credential = await adapter.ensure_credential(context(), header_name="X-Token", token="t")
     assert credential.external_id == "2"
     assert update.called and patch.called
