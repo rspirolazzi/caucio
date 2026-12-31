@@ -108,6 +108,7 @@ export async function loadCustomer(
   const orders = await listOrders(pool, {
     statuses: [], channels: [], from: null, to: null, search: null,
     customer: row.id, limit: ORDERS_SHOWN, cursor: null,
-  })
+    // Its orders are answered from their own screen.
+  }, "read")
   return { ...toCustomer(row), orders: orders.items }
 }

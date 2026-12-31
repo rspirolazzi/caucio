@@ -2,7 +2,11 @@ import type { Pool, PoolClient } from "pg"
 import { MERCHANT_ROLES } from "./recipients"
 
 /** Events that the dispatcher turns into deliveries. */
-export type DispatchedEventType = OrderEventType | "ingestion.failed"
+export type DispatchedEventType =
+  | OrderEventType
+  | "ingestion.failed"
+  | "channel.action_failed"
+  | "channel.credentials_rejected"
 
 export type OrderEventType = "order.created" | "order.status_changed" | "order.cancelled"
 
@@ -99,6 +103,82 @@ export async function recordIngestionFailure(pool: Pool, failure: IngestionFailu
         reason: failure.reason,
         count: failure.count,
       }),
+      MERCHANT_ROLES,
+    ]
+  )
+}
+
+/** Once an hour for each channel, while it goes on. */
+export async function recordCredentialsRejected(pool: Pool, channel: string): Promise<void> {
+  const hour = `${new Date().toISOString().slice(0, 13)}Z`
+  await pool.query(
+    `WITH event AS (
+       INSERT INTO notification_event (type, dedupe_key, payload)
+       VALUES ('channel.credentials_rejected', $1, $2::jsonb)
+       ON CONFLICT (dedupe_key) DO NOTHING
+       RETURNING id, type
+     ) ${saveNotices("$3", "NULL")}`,
+    [`credentials:${channel}:${hour}`, JSON.stringify({ sales_channel: channel }), MERCHANT_ROLES]
+  )
+}
+
+/** Once for each order. It is only useful at once, so it has no email. */
+export async function insertExpiring(pool: Pool, orderId: string, channel: string): Promise<void> {
+  await pool.query(
+    `WITH event AS (
+       INSERT INTO notification_event (type, dedupe_key, order_id, payload, processed_at)
+       VALUES ('order.expiring', $1, $2, $3::jsonb, now())
+       ON CONFLICT (dedupe_key) DO NOTHING
+       RETURNING id, type
+     ) ${saveNotices("$4", "NULL")}`,
+    [`expiring:${orderId}`, orderId, JSON.stringify({ sales_channel: channel }), MERCHANT_ROLES]
+  )
+}
+
+/** What is being prepared is not what was accepted any more. As the previous one, without email. */
+export async function insertModified(
+  client: PoolClient,
+  change: { orderId: string; eventId: string; salesChannel: string }
+): Promise<void> {
+  await client.query(
+    `WITH event AS (
+       INSERT INTO notification_event (type, dedupe_key, order_id, payload, processed_at)
+       VALUES ('order.modified', $1, $2, $3::jsonb, now())
+       ON CONFLICT (dedupe_key) DO NOTHING
+       RETURNING id, type
+     ) ${saveNotices("$4", "NULL")}`,
+    [
+      `modified:${change.orderId}:${change.eventId}`,
+      change.orderId,
+      JSON.stringify({ sales_channel: change.salesChannel }),
+      MERCHANT_ROLES,
+    ]
+  )
+}
+
+/** The channel did not do what a person decided. It is saved with the end of the action. */
+export async function insertActionFailed(
+  client: PoolClient,
+  failure: {
+    actionId: string
+    /** Trying it again by hand can fail again. */
+    attempt: number
+    orderId: string
+    salesChannel: string
+    reason: string
+  }
+): Promise<void> {
+  await client.query(
+    `WITH event AS (
+       INSERT INTO notification_event (type, dedupe_key, order_id, payload)
+       VALUES ('channel.action_failed', $1, $2, $3::jsonb)
+       ON CONFLICT (dedupe_key) DO NOTHING
+       RETURNING id, type
+     ) ${saveNotices("$4", "NULL")}`,
+    [
+      `action:${failure.actionId}:${failure.attempt}`,
+      failure.orderId,
+      JSON.stringify({ sales_channel: failure.salesChannel, reason: failure.reason }),
       MERCHANT_ROLES,
     ]
   )

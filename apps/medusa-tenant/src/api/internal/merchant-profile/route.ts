@@ -1,10 +1,7 @@
 import type { MedusaRequest, MedusaResponse } from "@medusajs/framework/http"
-import { Pool } from "pg"
-import { buildDatabaseUrl } from "../../../lib/db"
+import { pool } from "../../../lib/pool"
 import { authorizeInternal } from "../../../lib/internal-auth"
 import { parseMerchantName, setMerchantName } from "../../../lib/merchant-profile"
-
-const pool = new Pool({ connectionString: buildDatabaseUrl() })
 
 export async function PUT(req: MedusaRequest, res: MedusaResponse): Promise<void> {
   if (!authorizeInternal(req, res)) return

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import uuid
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
@@ -23,6 +24,7 @@ class TraefikRouteWriter:
         tracking_host: str = "",
         tracking_page_url: str = "",
         user_panel_host: str = "",
+        channel_gateway_url: str = "",
     ) -> None:
         self.dynamic_dir = Path(dynamic_dir)
         self.webhooks_host = webhooks_host
@@ -30,6 +32,7 @@ class TraefikRouteWriter:
         self.tracking_host = tracking_host
         self.tracking_page_url = tracking_page_url.rstrip("/")
         self.user_panel_host = user_panel_host
+        self.channel_gateway_url = channel_gateway_url.rstrip("/")
 
     def _path(self, route_name: str) -> Path:
         return self.dynamic_dir / f"{route_name}.yaml"
@@ -70,6 +73,33 @@ class TraefikRouteWriter:
             }
         }
         self._write(route_name, document)
+
+    async def upsert_gateway_route(
+        self, *, tenant_slug: str, channel: str, events: Iterable[str], route_name: str
+    ) -> None:
+        """Only these exact addresses: the rest of the gateway is for the inside."""
+        paths = " || ".join(
+            f"Path(`/webhooks/{tenant_slug}/{channel}/{event}`)" for event in events
+        )
+        self._write(
+            route_name,
+            {
+                "http": {
+                    "routers": {
+                        route_name: {
+                            "rule": f"Host(`{self.webhooks_host}`) && ({paths})",
+                            "entryPoints": ["web"],
+                            "service": "channel-gateway",
+                        }
+                    },
+                    "services": {
+                        "channel-gateway": {
+                            "loadBalancer": {"servers": [{"url": self.channel_gateway_url}]}
+                        }
+                    },
+                }
+            },
+        )
 
     def _write(self, route_name: str, document: dict[str, Any]) -> None:
         self.dynamic_dir.mkdir(parents=True, exist_ok=True)
@@ -120,6 +150,31 @@ class TraefikRouteWriter:
                     "services": {
                         "admin-panel-api": {"loadBalancer": {"servers": [{"url": api_url}]}},
                         "admin-panel": {"loadBalancer": {"servers": [{"url": panel_url}]}},
+                    },
+                }
+            },
+        )
+
+    def write_simulator_route(self, *, host: str, simulator_url: str) -> None:
+        """Without an address, whatever was published before is removed."""
+        if not host or not simulator_url:
+            self._path("channel-simulator").unlink(missing_ok=True)
+            return
+        self._write(
+            "channel-simulator",
+            {
+                "http": {
+                    "routers": {
+                        "channel-simulator": {
+                            "rule": f"Host(`{host}`)",
+                            "entryPoints": ["web"],
+                            "service": "channel-simulator",
+                        }
+                    },
+                    "services": {
+                        "channel-simulator": {
+                            "loadBalancer": {"servers": [{"url": simulator_url}]}
+                        }
                     },
                 }
             },
@@ -281,4 +336,5 @@ def build_route_writer(settings: Settings) -> TraefikRouteWriter:
         tracking_host=settings.tracking_host,
         tracking_page_url=settings.tracking_page_internal_url,
         user_panel_host=settings.user_panel_host,
+        channel_gateway_url=settings.channel_gateway_url,
     )

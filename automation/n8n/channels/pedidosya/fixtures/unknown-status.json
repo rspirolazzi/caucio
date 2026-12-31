@@ -1,0 +1,86 @@
+{
+  "about": "Un estado que no está documentado: sin cambio, con alerta",
+  "notice": {
+    "accepted_for": "2022-02-07T16:03:06Z",
+    "promised_for": "2024-09-30T10:40:36.947Z",
+    "comment": "My first order",
+    "external_order_id": "order-78107",
+    "isPreorder": false,
+    "order_code": "wxfr-2440-rtbs",
+    "order_id": "9d4a63b5-3e07-4440-96af-aa04797da3a0",
+    "order_type": "DELIVERY",
+    "cancellation": {
+      "cancelled_by": "CUSTOMER",
+      "post_picked_up": false,
+      "reason": "ITEM_UNAVAILABLE"
+    },
+    "client": {
+      "chain_id": "79d3a074-0f4c-44ac-892c-787fdfb04ba1",
+      "country_code": "ar",
+      "external_partner_config_id": "a5v3eh5",
+      "id": "5ae6a211-ba40-4c38-9fa2-74a1abec229c",
+      "name": "POS Test Vendor",
+      "store_id": "nbet"
+    },
+    "customer": {
+      "_id": "phflgdea",
+      "delivery_address": {},
+      "first_name": "***",
+      "last_name": "***",
+      "national_id": "***",
+      "phone_number": "***",
+      "tax_id": ""
+    },
+    "items": [
+      {
+        "_id": "item-1",
+        "sku": "sku-1",
+        "name": "Galletitas",
+        "instructions": "",
+        "pricing": {
+          "pricing_type": "UNIT",
+          "quantity": 3,
+          "unit_price": 13.25,
+          "total_price": 39.75
+        },
+        "original_pricing": {
+          "pricing_type": "UNIT",
+          "quantity": 3,
+          "unit_price": 13.25,
+          "total_price": 39.75
+        },
+        "status": "IN_CART"
+      }
+    ],
+    "payment": {
+      "additional_fees": {},
+      "collect_at_pickup": 20,
+      "container_charge": 1,
+      "delivery_fee": 1,
+      "difference_to_minimum": 0,
+      "discount": -1,
+      "discounts": [],
+      "order_total": 41.75,
+      "service_fee": 0,
+      "sub_total": 39.75,
+      "total_taxes": 1,
+      "type": "PAID"
+    },
+    "status": "ON_HOLD",
+    "sys": {
+      "created_at": "2024-09-30T10:00:36.947Z",
+      "created_by": "User 1",
+      "update_status": "",
+      "updated_at": "2024-09-30T10:05:36.947Z",
+      "updated_by": "User 1",
+      "webhook_status": ""
+    },
+    "transport_type": "LOGISTICS_DELIVERY",
+    "promotion_status": "AVAILABLE"
+  },
+  "expected": {
+    "status": null,
+    "raw_status": "ON_HOLD",
+    "mapping_missing": true
+  }
+}

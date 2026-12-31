@@ -1,5 +1,9 @@
+import { isDeepStrictEqual } from "node:util"
 import type { Pool, PoolClient } from "pg"
 import { wakeDispatcher } from "./notifications/dispatcher"
+import { wakeChannelActions } from "./channel-actions/dispatcher"
+import { closeOutdated } from "./channel-actions/store"
+import { insertModified } from "./notifications/events"
 import { attachConsumer } from "./notifications/recipients"
 import { getActiveVersion } from "./order-state-catalog"
 import {
@@ -9,6 +13,7 @@ import {
   advances,
   applyTransitionWithClient,
   insertCreationHistory,
+  type FlowState,
   loadFlow,
   translateStatus,
   withTransaction,
@@ -24,6 +29,8 @@ export interface IngestedOrderItem {
   total?: number
   currency?: string
   options?: Record<string, unknown>
+  /** What the channel asks back when the merchant answers. */
+  channel_item?: Record<string, unknown>
 }
 
 export interface IngestedCustomer {
@@ -49,10 +56,18 @@ export interface IngestedOrderPayload {
   currency?: string
   created_at?: string
   updated_at?: string
+  /** Format of a real channel. Without it, the order is of the test format. */
+  channel_contract?: string | null
+  respond_by?: string | null
+  /** Pickup code, who delivers, amount to collect... Only what the channel told. */
+  fulfilment?: Record<string, unknown> | null
+  /** An event that does not have the order. It can arrive before it. */
+  partial?: boolean
 }
 
 export interface IngestedOrderResult {
-  order_id: string
+  /** Null if it is an event that is waiting for its order. */
+  order_id: string | null
   created: boolean
   updated: boolean
   status: string | null
@@ -60,7 +75,8 @@ export interface IngestedOrderResult {
   status_applied: boolean
   raw_status: string
   mapping_alert_id: string | null
-  state_catalog_version: number
+  /** Null while there is no order. */
+  state_catalog_version: number | null
   mapping_version: string | null
 }
 
@@ -80,6 +96,8 @@ interface ExistingOrderRow {
   id: string
   canonical_status: string | null
   state_catalog_version: number
+  channel_contract: string | null
+  external_updated_at: Date | null
 }
 
 function itemRows(payload: IngestedOrderPayload): Array<Record<string, unknown>> {
@@ -95,6 +113,7 @@ function itemRows(payload: IngestedOrderPayload): Array<Record<string, unknown>>
       options: item.options ?? null,
       // The Order module does not accept an item without a price.
       price_missing: item.unit_price === undefined || item.unit_price === null,
+      ...(item.channel_item && { channel_item: item.channel_item }),
     },
   }))
 }
@@ -102,22 +121,28 @@ function itemRows(payload: IngestedOrderPayload): Array<Record<string, unknown>>
 /**
  * Leave the order with exactly the items of the payload. updateOrders cannot do it:
  * it tries to insert the items again. An item is recognized by its external id.
+ * Returns whether something of what has to be prepared or charged changed.
  */
 async function syncItems(
   orderService: any,
   pool: Pool,
   orderId: string,
   items: Array<Record<string, unknown>>
-): Promise<void> {
-  await withTransaction(pool, async (client) => {
+): Promise<boolean> {
+  return withTransaction(pool, async (client) => {
     // Two deliveries of the same event must not add the same item twice.
     await client.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [`order-items:${orderId}`])
     const current = await client.query<{
       id: string
       item_id: string
       external_id: string | null
+      title: string
+      quantity: string
+      unit_price: string
+      options: unknown
     }>(
-      `SELECT detail.id, detail.item_id, item.metadata->>'external_item_id' AS external_id
+      `SELECT detail.id, detail.item_id, item.metadata->>'external_item_id' AS external_id,
+              item.title, detail.quantity, item.unit_price, item.metadata->'options' AS options
          FROM "order" o
          JOIN order_item detail ON detail.order_id = o.id AND detail.version = o.version
          JOIN order_line_item item ON item.id = detail.item_id
@@ -127,14 +152,23 @@ async function syncItems(
     )
     const remaining = [...current.rows]
     const added: Array<Record<string, unknown>> = []
+    let changed = false
     for (const item of items) {
-      const externalId = (item.metadata as { external_item_id?: unknown }).external_item_id ?? null
+      const { external_item_id: externalId = null, options } = item.metadata as {
+        external_item_id?: unknown
+        options: unknown
+      }
       const index = remaining.findIndex((row) => row.external_id === externalId)
       if (index < 0) {
         added.push(item)
         continue
       }
       const [found] = remaining.splice(index, 1)
+      changed ||=
+        found.title !== item.title ||
+        Number(found.quantity) !== item.quantity ||
+        Number(found.unit_price) !== item.unit_price ||
+        !isDeepStrictEqual(found.options ?? null, options)
       await orderService.updateOrderLineItems(found.item_id, item)
     }
     if (remaining.length > 0) {
@@ -142,7 +176,19 @@ async function syncItems(
       await orderService.deleteOrderLineItems(remaining.map((row) => row.item_id))
     }
     if (added.length > 0) await orderService.createOrderLineItems(orderId, added)
+    return changed || remaining.length > 0 || added.length > 0
   })
+}
+
+/** Closed, or expired before anybody accepted it: there is nothing to prepare. */
+function arrivedTooLate(told: IngestedOrderPayload[]): boolean {
+  const states = told.map(({ status }) => status ?? "CREATED")
+  if (states.some((status) => ["DELIVERED", "CANCELLED", "FAILED"].includes(status))) return true
+  const limit = told[0].respond_by
+  return (
+    Boolean(limit && Date.parse(limit) <= Date.now()) &&
+    states.every((status) => status === "CREATED")
+  )
 }
 
 function requestedStatus(payload: IngestedOrderPayload): string | null {
@@ -161,6 +207,8 @@ async function updateOrderFields(
     channelStatus: string | null
   }
 ): Promise<void> {
+  // An event that is known and says nothing about the state.
+  const withoutEffect = !payload.mapping_missing && !payload.status
   // Some events only tell the status: what they do not have keeps its value.
   await client.query(
     `UPDATE "order"
@@ -178,7 +226,16 @@ async function updateOrderFields(
             last_event_id = $12,
             mapping_version = $13,
             metadata = COALESCE(metadata, '{}'::jsonb) || $14::jsonb,
-            channel_status = $16::varchar,
+            channel_status = CASE WHEN $17::boolean THEN channel_status ELSE $16::varchar END,
+            channel_contract = CASE WHEN $8::boolean THEN $18 ELSE channel_contract END,
+            respond_by = CASE WHEN $8::boolean THEN $19::timestamptz ELSE respond_by END,
+            -- A whole order replaces it, so that an amount already paid is not collected.
+            fulfilment = CASE
+              WHEN $20::jsonb IS NULL THEN fulfilment
+              WHEN $21::boolean THEN COALESCE(fulfilment, '{}'::jsonb) || $20::jsonb
+              ELSE jsonb_strip_nulls(jsonb_build_object(
+                'cancelled_by', fulfilment->'cancelled_by',
+                'cancel_reason', fulfilment->'cancel_reason')) || $20::jsonb END,
             channel_moved_after_close = CASE
               WHEN $16::varchar = canonical_status THEN false
               WHEN canonical_status IN ('CANCELLED', 'FAILED')
@@ -203,8 +260,115 @@ async function updateOrderFields(
       JSON.stringify({ event_id: payload.event_id }),
       orderId,
       options.channelStatus,
+      withoutEffect,
+      payload.channel_contract ?? null,
+      payload.respond_by ?? null,
+      payload.fulfilment ? JSON.stringify(payload.fulfilment) : null,
+      payload.partial === true,
     ]
   )
+}
+
+const FIND_ORDER = `
+  SELECT id, canonical_status, state_catalog_version, channel_contract, external_updated_at
+    FROM "order"
+   WHERE channel = $1 AND external_order_id = $2
+   LIMIT 1`
+
+/** Held until the end of the transaction: an event must not miss an order that is being created. */
+async function lockExternalOrder(client: PoolClient, payload: IngestedOrderPayload) {
+  await client.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [
+    `external-order:${payload.channel}:${payload.external_order_id}`,
+  ])
+}
+
+/** Keep an event until its order arrives. False if the order is already here. */
+async function keepEarlyEvent(pool: Pool, payload: IngestedOrderPayload): Promise<boolean> {
+  return withTransaction(pool, async (client) => {
+    await lockExternalOrder(client, payload)
+    const found = await client.query(FIND_ORDER, [payload.channel, payload.external_order_id])
+    if (found.rows[0]) return false
+    // Only what an event has: never data of a buyer.
+    const {
+      event_id, channel, external_order_id, status, raw_status, mapping_missing, mapping_version,
+      updated_at, fulfilment,
+    } = payload
+    await client.query(
+      `INSERT INTO channel_early_event (channel, external_order_id, event_id, payload)
+       VALUES ($1, $2, $3, $4::jsonb)
+       ON CONFLICT DO NOTHING`,
+      [
+        channel,
+        external_order_id,
+        event_id,
+        JSON.stringify({
+          event_id, channel, external_order_id, status, raw_status, mapping_missing,
+          mapping_version, updated_at, fulfilment, partial: true,
+        }),
+      ]
+    )
+    return true
+  })
+}
+
+/** The events that arrived before their order, as they happened. They are not needed any more. */
+async function takeEarlyEvents(
+  client: PoolClient,
+  payload: IngestedOrderPayload
+): Promise<IngestedOrderPayload[]> {
+  const taken = await client.query<{ payload: IngestedOrderPayload }>(
+    `WITH taken AS (
+       DELETE FROM channel_early_event
+        WHERE channel = $1 AND external_order_id = $2
+        RETURNING payload, received_at)
+     SELECT payload FROM taken
+      ORDER BY COALESCE((payload->>'updated_at')::timestamptz, received_at), received_at`,
+    [payload.channel, payload.external_order_id]
+  )
+  return taken.rows.map((row) => row.payload)
+}
+
+/** The transition that the channel reports, if it moves the order forward. */
+async function follow(
+  client: PoolClient,
+  order: OrderRow,
+  flow: FlowState[],
+  payload: IngestedOrderPayload,
+  status: string | null
+): Promise<string> {
+  if (!status || !advances(flow, order.canonical_status, status)) return order.canonical_status
+  await applyTransitionWithClient(client, order, status, {
+    actor: { type: "system", id: "system" },
+    channel: payload.channel,
+    eventId: payload.event_id,
+    skipsSteps: true,
+  })
+  return status
+}
+
+async function saveMappingAlert(
+  database: Pool | PoolClient,
+  orderId: string,
+  payload: IngestedOrderPayload,
+  canonicalStatus: string
+): Promise<string | null> {
+  const alert = await database.query(
+    `INSERT INTO order_ingestion_alert
+       (order_id, channel, external_order_id, event_id, raw_status, canonical_status)
+     VALUES ($1, $2, $3, $4, $5, $6)
+     ON CONFLICT (order_id, event_id, raw_status)
+     DO UPDATE SET canonical_status = EXCLUDED.canonical_status
+     RETURNING id`,
+    [
+      orderId,
+      payload.channel,
+      payload.external_order_id,
+      payload.event_id,
+      payload.raw_status,
+      canonicalStatus,
+    ]
+  )
+  return alert.rows[0]?.id ?? null
 }
 
 /**
@@ -218,29 +382,68 @@ export async function upsertIngestedOrder(
   pool: Pool,
   payload: IngestedOrderPayload
 ): Promise<IngestedOrderResult> {
-  const existing = await pool.query(
-    `SELECT id, canonical_status, state_catalog_version
-       FROM "order"
-      WHERE channel = $1 AND external_order_id = $2
-      LIMIT 1`,
-    [payload.channel, payload.external_order_id]
-  )
-  const existingRow = existing.rows[0] as ExistingOrderRow | undefined
+  try {
+    return await upsertOnce(orderService, pool, payload)
+  } catch (error) {
+    // Another notice created it at the same time. Convoy would wait half a minute to try again.
+    const { code, constraint } = (error ?? {}) as { code?: string; constraint?: string }
+    if (code !== "23505" || constraint !== "uq_order_channel_external_order_id") throw error
+    return upsertOnce(orderService, pool, payload)
+  }
+}
+
+async function upsertOnce(
+  orderService: any,
+  pool: Pool,
+  payload: IngestedOrderPayload
+): Promise<IngestedOrderResult> {
+  const find = async () =>
+    (await pool.query(FIND_ORDER, [payload.channel, payload.external_order_id]))
+      .rows[0] as ExistingOrderRow | undefined
+  let existingRow = await find()
+  if (!existingRow && payload.partial) {
+    if (await keepEarlyEvent(pool, payload)) {
+      return {
+        order_id: null,
+        created: false,
+        updated: false,
+        status: null,
+        status_applied: false,
+        raw_status: payload.raw_status,
+        mapping_alert_id: null,
+        state_catalog_version: null,
+        mapping_version: payload.mapping_version ?? null,
+      }
+    }
+    existingRow = await find()
+  }
   const activeVersion = existingRow
     ? Number(existingRow.state_catalog_version ?? 1)
     : await getActiveVersion(pool)
   const reported = requestedStatus(payload)
   // The version of an order never changes, so this can be read without locking it.
-  const flow = reported ? await loadFlow(pool, activeVersion) : []
+  // Those that waited for a new order are not known yet.
+  const flow =
+    reported || (!existingRow && payload.channel_contract) ? await loadFlow(pool, activeVersion) : []
   const targetStatus = reported ? translateStatus(flow, reported) : null
 
   // The Order module requires one. `external_currency` stays empty if nobody informed it.
   const medusaCurrency = (payload.currency || "usd").toLowerCase()
   const items = itemRows(payload)
+  // Real channels repeat and disorder their notices. What an older one tells is already old.
+  const outdated = Boolean(
+    existingRow?.channel_contract &&
+      existingRow.external_updated_at &&
+      payload.updated_at &&
+      Date.parse(payload.updated_at) < existingRow.external_updated_at.getTime()
+  )
   let orderId: string
   let created = false
+  let itemsChanged = false
 
-  if (existingRow) {
+  if (existingRow && outdated) {
+    orderId = existingRow.id
+  } else if (existingRow) {
     orderId = existingRow.id
     const update: Record<string, unknown> = {
       metadata: {
@@ -251,7 +454,7 @@ export async function upsertIngestedOrder(
     }
     if (payload.customer?.email) update.email = payload.customer.email
     await orderService.updateOrders(orderId, update)
-    if (items.length > 0) await syncItems(orderService, pool, orderId, items)
+    if (items.length > 0) itemsChanged = await syncItems(orderService, pool, orderId, items)
   } else {
     const data: Record<string, unknown> = {
       currency_code: medusaCurrency,
@@ -271,28 +474,34 @@ export async function upsertIngestedOrder(
   const mappingVersion = payload.mapping_version ?? null
   try {
     await withTransaction(pool, async (client) => {
+      if (created && payload.channel_contract) await lockExternalOrder(client, payload)
       const lockedResult = await client.query(
-        `SELECT id, canonical_status, state_catalog_version, channel
+        `SELECT id, canonical_status, state_catalog_version, channel, external_total
            FROM "order"
           WHERE id = $1
           FOR UPDATE`,
         [orderId]
       )
-      const locked = lockedResult.rows[0] as OrderRow | undefined
+      const locked = lockedResult.rows[0] as
+        | (OrderRow & { external_total: string | null })
+        | undefined
       if (!locked) {
         throw new OrderStateTransitionError(404, "STATE_NOT_FOUND", "Order not found")
       }
-      await updateOrderFields(client, orderId, payload, {
-        created,
-        activeVersion,
-        mappingVersion,
-        channelStatus: targetStatus,
-      })
-      await attachConsumer(client, {
-        id: orderId,
-        channel: payload.channel,
-        customer: payload.customer ?? null,
-      })
+      if (!outdated) {
+        await updateOrderFields(client, orderId, payload, {
+          created,
+          activeVersion,
+          mappingVersion,
+          channelStatus: targetStatus,
+        })
+        await attachConsumer(
+          client,
+          { id: orderId, channel: payload.channel, customer: payload.customer ?? null },
+          { onlyIdentified: true }
+        )
+      }
+      const early = created && payload.channel_contract ? await takeEarlyEvents(client, payload) : []
       if (created) {
         await insertCreationHistory(
           client,
@@ -302,30 +511,54 @@ export async function upsertIngestedOrder(
             state_catalog_version: activeVersion,
             channel: payload.channel,
           },
-          { channel: payload.channel, eventId: payload.event_id }
+          {
+            channel: payload.channel,
+            eventId: payload.event_id,
+            // Nobody has to run to prepare it.
+            silent: payload.channel_contract
+              ? arrivedTooLate([payload, ...early])
+              : false,
+          }
         )
       }
       // Decided with the order locked: a person could have changed it meanwhile.
-      const currentStatus = created ? "CREATED" : locked.canonical_status ?? "CREATED"
-      if (targetStatus && advances(flow, currentStatus, targetStatus)) {
-        await applyTransitionWithClient(
-          client,
-          {
-            id: orderId,
-            canonical_status: currentStatus,
-            state_catalog_version: created
-              ? activeVersion
-              : locked.state_catalog_version,
-            channel: payload.channel,
-          },
-          targetStatus,
-          {
-            actor: { type: "system", id: "system" },
-            channel: payload.channel,
-            eventId: payload.event_id,
-            skipsSteps: true,
-          }
-        )
+      const order: OrderRow = {
+        id: orderId,
+        canonical_status: created ? "CREATED" : locked.canonical_status ?? "CREATED",
+        state_catalog_version: created ? activeVersion : locked.state_catalog_version,
+        channel: payload.channel,
+      }
+      order.canonical_status = await follow(client, order, flow, payload, targetStatus)
+      for (const event of early) {
+        const status = requestedStatus(event)
+        const target = status ? translateStatus(flow, status) : null
+        await updateOrderFields(client, orderId, event, {
+          created: false,
+          activeVersion,
+          mappingVersion: event.mapping_version ?? mappingVersion,
+          channelStatus: target,
+        })
+        order.canonical_status = await follow(client, order, flow, event, target)
+        if (event.mapping_missing) {
+          await saveMappingAlert(client, orderId, event, order.canonical_status)
+        }
+      }
+      if (!created) await closeOutdated(client, orderId, order.canonical_status)
+      const totalChanged =
+        typeof payload.total === "number" &&
+        locked.external_total !== null &&
+        Number(locked.external_total) !== payload.total
+      // Before accepting it, whoever answers already sees it as it is now.
+      if (
+        payload.channel_contract && !created && !outdated && (itemsChanged || totalChanged) &&
+        locked.canonical_status !== "CREATED" &&
+        !["CANCELLED", "FAILED"].includes(order.canonical_status)
+      ) {
+        await insertModified(client, {
+          orderId,
+          eventId: payload.event_id,
+          salesChannel: payload.channel,
+        })
       }
     })
   } catch (error) {
@@ -336,6 +569,8 @@ export async function upsertIngestedOrder(
   }
   // Not awaited: the order never waits for its notifications.
   void wakeDispatcher(pool)
+  // It has a time to answer, or a decision that this notice closed.
+  if (payload.channel_contract) wakeChannelActions(pool)
 
   const refreshed = await pool.query(
     `SELECT canonical_status, state_catalog_version, mapping_version
@@ -351,26 +586,9 @@ export async function upsertIngestedOrder(
     | undefined
   const canonicalStatus = order?.canonical_status ?? "CREATED"
 
-  let alertId: string | null = null
-  if (payload.mapping_missing) {
-    const alert = await pool.query(
-      `INSERT INTO order_ingestion_alert
-         (order_id, channel, external_order_id, event_id, raw_status, canonical_status)
-       VALUES ($1, $2, $3, $4, $5, $6)
-       ON CONFLICT (order_id, event_id, raw_status)
-       DO UPDATE SET canonical_status = EXCLUDED.canonical_status
-       RETURNING id`,
-      [
-        orderId,
-        payload.channel,
-        payload.external_order_id,
-        payload.event_id,
-        payload.raw_status,
-        canonicalStatus,
-      ]
-    )
-    alertId = alert.rows[0]?.id ?? null
-  }
+  const alertId = payload.mapping_missing
+    ? await saveMappingAlert(pool, orderId, payload, canonicalStatus)
+    : null
 
   return {
     order_id: orderId,

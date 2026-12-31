@@ -1,15 +1,13 @@
 import type { MedusaRequest, MedusaResponse } from "@medusajs/framework/http"
 import { randomUUID } from "node:crypto"
-import { Pool } from "pg"
+import type { Pool } from "pg"
 import { NotificationChannelError } from "../services/notifications/channels"
 import { OrderStateCatalogError, OrderStateTransitionError } from "../services/order-state-types"
-import { buildDatabaseUrl } from "./db"
+import { pool } from "./pool"
 import { exactBody } from "./notification-routes"
 import { PANEL_ROLES, type PanelRole } from "./panel-actor"
 import { type PanelSession, panelOrigin, readSession, sentToken, touchSession } from "./panel-session"
 import { PanelUserError } from "./panel-users"
-
-const pool = new Pool({ connectionString: buildDatabaseUrl(), connectionTimeoutMillis: 5000 })
 
 export class PanelError extends Error {
   readonly status: number

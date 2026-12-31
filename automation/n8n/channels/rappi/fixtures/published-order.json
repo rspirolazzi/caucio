@@ -1,0 +1,219 @@
+{
+  "about": "El pedido de la documentación, con otra persona",
+  "notice": {
+    "event_id": "rappi:392625:new_order",
+    "event": "new_order",
+    "sent_at": "2026-12-29T15:00:00Z",
+    "payload": {
+      "order_detail": {
+        "order_id": "392625",
+        "cooking_time": 10,
+        "min_cooking_time": 5,
+        "max_cooking_time": 20,
+        "created_at": "2019-04-10T11:12:57.000Z",
+        "delivery_method": "delivery",
+        "payment_method": "cc",
+        "delivery_information": {
+          "city": "Ciudad Inventada",
+          "complete_address": "Calle Inventada 5050. Barrio Inventado. 12345. Ciudad Inventada",
+          "street_number": "5050",
+          "neighborhood": "Barrio Inventado",
+          "complement": "Portón verde",
+          "postal_code": "12345",
+          "street_name": "Calle Inventada"
+        },
+        "billing_information": {
+          "address": "Otra Calle 148",
+          "billing_type": "Bill",
+          "document_number": "00000000",
+          "document_type": "DNI",
+          "email": "persona@example.com",
+          "name": "Persona Inventada",
+          "phone": "0000000"
+        },
+        "totals": {
+          "total_products": 204000,
+          "total_discounts": 173685,
+          "total_order": 204180,
+          "total_discount_by_partner": 40180,
+          "total_to_pay": 0,
+          "discount_by_support": 0,
+          "charges": {
+            "shipping": 50,
+            "service_fee": 100
+          },
+          "other_totals": {
+            "tip": 30,
+            "total_rappi_pay": 0,
+            "total_rappi_credits": 0
+          }
+        },
+        "items": [
+          {
+            "sku": "1234",
+            "id": "2089918083",
+            "name": "Chicken and Apple Salad",
+            "type": "PRODUCT",
+            "comments": "No vinegar",
+            "price": 28900,
+            "quantity": 3,
+            "subitems": [
+              {
+                "sku": "11",
+                "id": "10005260",
+                "name": "Burrata Cheese",
+                "type": "TOPPING",
+                "price": 13500,
+                "quantity": 1
+              }
+            ]
+          },
+          {
+            "id": "2089918082",
+            "name": "Seafood Salad",
+            "comments": "",
+            "price": 34900,
+            "quantity": 2,
+            "subitems": [
+              {
+                "id": "9928277",
+                "name": "With white vinaigrette",
+                "price": 0,
+                "quantity": 1
+              },
+              {
+                "id": "10005257",
+                "name": "Ricotta Cheese",
+                "price": 3500,
+                "quantity": 1
+              }
+            ]
+          }
+        ],
+        "delivery_discount": {
+          "total_percentage_discount": 100,
+          "total_value_discount": 50
+        },
+        "discounts": [
+          {
+            "value": 7600,
+            "description": "Envío gratis",
+            "title": "Envío gratis",
+            "product_id": null,
+            "sku": null,
+            "type": "shipping",
+            "raw_value": 100,
+            "value_type": "percentage"
+          },
+          {
+            "value": 100,
+            "description": "Disfruta de 20% de descuento en productos seleccionados.",
+            "title": "Disfruta de 20% de descuento en productos seleccionados.",
+            "product_id": 2089918082,
+            "sku": 2089918082,
+            "type": "offer_by_product",
+            "raw_value": 20,
+            "value_type": "percentage"
+          }
+        ]
+      },
+      "customer": {
+        "first_name": "Persona",
+        "last_name": "Inventada",
+        "phone_number": "0000000",
+        "document_number": "00000000",
+        "user_type": "USER_VIP"
+      },
+      "store": {
+        "internal_id": "30000011",
+        "external_id": "123445",
+        "name": "Store 1"
+      }
+    }
+  },
+  "expected": {
+    "event_id": "rappi:392625:new_order",
+    "channel": "rappi",
+    "mapping_version": "rappi-v1",
+    "channel_contract": "rappi-v1",
+    "updated_at": "2026-12-29T15:00:00Z",
+    "external_order_id": "392625",
+    "status": "CREATED",
+    "raw_status": "new_order",
+    "mapping_missing": false,
+    "partial": false,
+    "customer": {
+      "name": "Persona Inventada",
+      "phone": "0000000",
+      "address": {
+        "line1": "Calle Inventada 5050",
+        "line2": "Portón verde, Barrio Inventado",
+        "city": "Ciudad Inventada",
+        "postal_code": "12345"
+      }
+    },
+    "items": [
+      {
+        "external_item_id": "2089918083",
+        "sku": "1234",
+        "title": "Chicken and Apple Salad",
+        "quantity": 3,
+        "unit_price": 42400,
+        "options": {
+          "opciones": [
+            "Burrata Cheese"
+          ],
+          "comentario": "No vinegar"
+        }
+      },
+      {
+        "external_item_id": "2089918082",
+        "title": "Seafood Salad",
+        "quantity": 2,
+        "unit_price": 38400,
+        "options": {
+          "opciones": [
+            "With white vinaigrette",
+            "Ricotta Cheese"
+          ]
+        }
+      }
+    ],
+    "total": 204180,
+    "currency": "ARS",
+    "created_at": "2019-04-10T11:12:57.000Z",
+    "respond_by": "2026-12-29T15:04:00.000Z",
+    "fulfilment": {
+      "delivery_by": "channel",
+      "discounts": [
+        {
+          "name": "Envío gratis",
+          "amount": 7600
+        },
+        {
+          "name": "Disfruta de 20% de descuento en productos seleccionados.",
+          "amount": 100
+        }
+      ],
+      "charges": [
+        {
+          "name": "shipping",
+          "amount": 50
+        },
+        {
+          "name": "service_fee",
+          "amount": 100
+        },
+        {
+          "name": "tip",
+          "amount": 30
+        }
+      ],
+      "minutes": {
+        "suggested": 10,
+        "min": 5,
+        "max": 20
+      }
+    }
+  }
+}

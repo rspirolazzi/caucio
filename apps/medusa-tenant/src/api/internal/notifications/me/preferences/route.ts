@@ -1,13 +1,10 @@
 import type { MedusaRequest, MedusaResponse } from "@medusajs/framework/http"
-import { Pool } from "pg"
-import { buildDatabaseUrl } from "../../../../../lib/db"
+import { pool } from "../../../../../lib/pool"
 import { asPanelUser, exactBody } from "../../../../../lib/notification-routes"
 import {
   getMerchantPreference,
   setMerchantPreference,
 } from "../../../../../services/notifications/merchant-preferences"
-
-const pool = new Pool({ connectionString: buildDatabaseUrl() })
 
 /** The person is always the one of X-Actor-Id. Nobody can change the choice of another. */
 export async function GET(req: MedusaRequest, res: MedusaResponse): Promise<void> {

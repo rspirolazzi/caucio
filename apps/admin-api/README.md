@@ -113,6 +113,10 @@ Los canales de un comercio que ya opera se cambian con estas operaciones. Las re
 | `GET /channels/{channel}/removal-impact` | Entregas pendientes que se perderían al quitarlo |
 
 `services/channels/` los acepta y los ejecuta, y `workers/channel_tasks.py` los atiende en la cola `licensing`.
+`services/connections/reconciliation.py` recupera los pedidos cuyo aviso se perdió. Corre en la cola `channels`, atendida por
+`admin-channel-worker`, para que una suspensión no espere a un canal.
+`gateway_main.py` es `channel-gateway`: recibe los avisos de Rappi y le habla a los canales por cada comercio, con la misma imagen en otro
+proceso. La operación está en [`channel-integrations.md`](../../docs/runbooks/channel-integrations.md).
 
 Los usuarios de un comercio viven en su Medusa, y `services/tenants/users.py` los cambia ahí en la misma solicitud.
 La contraseña temporal sale una sola vez en la respuesta: no se guarda ni se registra.
@@ -192,7 +196,11 @@ levantado. Cada prueba crea y borra su propia base:
 ```powershell
 docker compose -f infra/compose/docker-compose.test.yml up -d --wait
 $env:TEST_POSTGRES_URL = "postgresql://postgres:postgres_test@localhost:55433/postgres"
+$env:TEST_REDIS_URL = "redis://127.0.0.1:56379/5"
 ```
+
+`TEST_REDIS_URL` es para los límites de los canales: borra esa base de Redis, así que nunca debe ser la de la plataforma. Usar
+`127.0.0.1`: en Windows, `localhost` tarda más que la espera de un segundo y las pruebas fallan. Sin la variable, se omiten.
 
 Las pruebas de ingesta de SPEC-002 agregan contratos de Convoy/n8n/Medusa con `respx`, ejecución de
 los nodos Code de las plantillas con Node.js y del servicio TypeScript de Medusa, pruebas de source
@@ -275,6 +283,8 @@ La operación está en [`docs/runbooks/notifications.md`](../../docs/runbooks/no
 - `python -m admin_api.scripts.operators create-admin --email <correo>` crea el primer operador del Panel Admin, y
   `reset-access` recupera a uno que perdió su acceso.
 - `python -m admin_api.scripts.bootstrap_keygate_plans` crea en Keygate los planes que falten.
+- `python -m admin_api.scripts.channel_load` manda 1.000 pedidos del simulador a un comercio de prueba, con fallas, y compara los dos al final.
+  Lleva unos 5 minutos. Las opciones están al principio del archivo.
 
 La operación está en
 [`docs/runbooks/license-suspension.md`](../../docs/runbooks/license-suspension.md).

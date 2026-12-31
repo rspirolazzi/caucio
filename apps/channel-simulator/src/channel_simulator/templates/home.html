@@ -1,0 +1,69 @@
+<h1>Simulador de canales</h1>
+<p class="quiet">Hace de Rappi y de PedidosYa. Todo queda en memoria: al reiniciarlo se pierde.</p>
+$error
+<div class="pair">
+<section>
+<h2>Crear local</h2>
+<form method="post" action="/page/stores" class="fields">
+<label>Canal <select name="channel">$channels</select></label>
+<label>Nombre <input name="name" maxlength="100" value="Local de prueba" required></label>
+<label>País <input name="country" value="AR" pattern="[A-Z]{2}" maxlength="2" required></label>
+<label>Dirección de avisos, solo PedidosYa <input type="url" name="url" placeholder="La muestra el Panel Admin"></label>
+<button class="main">Crear local</button>
+</form>
+</section>
+<section>
+<h2>Crear pedido</h2>
+<form method="post" action="/page/orders" class="fields">
+<label>Local <select name="store" required$disabled>$choices</select></label>
+<label>Reparte <select name="delivery_by">$delivery</select></label>
+<label>Producto <input name="product" placeholder="Vacío: pedido de ejemplo"></label>
+<label>Precio <input type="number" name="price" min="0" step="0.01" value="100"></label>
+<label>Cantidad <input type="number" name="quantity" min="1" value="1"></label>
+<label>Comentario, solo PedidosYa <input name="comment"></label>
+<label>Para dentro de, en minutos, solo PedidosYa <input type="number" name="scheduled_in_minutes" min="1"></label>
+<label class="check"><input type="checkbox" name="cash"> En efectivo</label>
+<button class="main"$disabled>Crear pedido</button>
+</form>
+</section>
+</div>
+<section id="pedidos"><h2>Pedidos</h2><div data-live="orders">$orders</div></section>
+<section id="fallas">
+<h2>Fallas</h2>
+<form method="post" action="/page/failures" class="fields">
+<label>Canal <select name="channel">$channels</select></label>
+<label>Falla <select name="kind">$kinds</select></label>
+<label>Dura <select name="times"><option value="1">1 vez</option><option value="3">3 veces</option><option value="">Hasta apagarla</option></select></label>
+<label>Segundos, solo para demorar <input type="number" name="seconds" min="1" max="60" value="$delay"></label>
+<button class="main">Provocar</button>
+</form>
+<div data-live="failures">$failures</div>
+<details><summary>Qué hace cada una</summary>
+<p class="quiet">Las cuatro primeras afectan lo que responde el comercio: aceptar, rechazar, listo. No las consultas.</p>
+<dl>$help</dl></details>
+</section>
+<section><h2>Locales</h2><div data-live="stores">$stores</div></section>
+<section><h2>Lo que pidió la plataforma</h2><div data-live="received">$received</div></section>
+<section><h2>Avisos enviados</h2><div data-live="sent">$sent</div></section>
+<script>
+const local = () => document.querySelectorAll("time").forEach((time) => {
+  time.textContent = new Date(time.dateTime).toLocaleTimeString("es-AR", { hour12: false });
+});
+local();
+setInterval(async () => {
+  if (document.hidden) return;
+  try {
+    const answer = await fetch("/", { cache: "no-store" });
+    if (!answer.ok) return;
+    const page = new DOMParser().parseFromString(await answer.text(), "text/html");
+    for (const part of document.querySelectorAll("[data-live]")) {
+      // Never what somebody is using: a field, or something open.
+      if (part.contains(document.activeElement) || part.querySelector("details[open]")) continue;
+      if ([...part.querySelectorAll("input[type=url]")].some((input) => input.value)) continue;
+      const next = page.querySelector(`[data-live="$${part.dataset.live}"]`);
+      if (next) part.innerHTML = next.innerHTML;
+    }
+    local();
+  } catch { /* It is restarting. */ }
+}, 2000);
+</script>

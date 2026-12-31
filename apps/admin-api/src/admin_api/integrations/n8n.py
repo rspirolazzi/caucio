@@ -14,11 +14,12 @@ from admin_api.integrations.protocols import (
     IntegrationError,
     ProvisioningContext,
 )
-from admin_api.services.ingestion.channel_profiles import get_channel_profile
+from admin_api.services.ingestion.channel_profiles import ChannelSourceProfile
 
 PAGE_SIZE = 100
 DELETE_ATTEMPTS = 20
 DELETE_WAIT_SECONDS = 1.0
+TRANSLATOR = "__TRANSLATOR__"
 
 
 def workflow_name(slug: str, channel: Channel) -> str:
@@ -72,22 +73,31 @@ class N8nAdapter(HttpAdapter):
             raise IntegrationError("N8N_CREDENTIAL_FAILED", "n8n did not return a credential id")
         return ExternalRef(str(data["id"]), {"name": name})
 
-    def _template(self, channel: Channel) -> tuple[str, str]:
-        path = self.template_dir / f"{channel.value}.json"
+    @staticmethod
+    def _read(path: Path) -> str:
         if not path.is_file():
             raise IntegrationError(
-                "N8N_TEMPLATE_NOT_FOUND",
-                f"No workflow template is registered for {channel.value}",
+                "N8N_TEMPLATE_NOT_FOUND", f"The workflow template {path.name} does not exist"
             )
-        content = path.read_text(encoding="utf-8")
-        version = hashlib.sha256(content.encode("utf-8")).hexdigest()[:12]
+        return path.read_text(encoding="utf-8")
+
+    def _template(self, profile: ChannelSourceProfile) -> tuple[str, str, str]:
+        """The template, the translator that goes in it, and the version of both."""
+        name = profile.n8n_template
+        content = self._read(self.template_dir / name)
+        translator = ""
+        if TRANSLATOR in content:
+            # In its own file, so that it can be tested without n8n.
+            folder = self.template_dir.parent / "channels" / profile.channel.value
+            translator = self._read(folder / "normalize.js")
+        version = hashlib.sha256((content + translator).encode("utf-8")).hexdigest()[:12]
         try:
             json.loads(content)
         except json.JSONDecodeError as exc:
             raise IntegrationError(
-                "N8N_TEMPLATE_INVALID", f"Template for {channel.value} is not valid JSON"
+                "N8N_TEMPLATE_INVALID", f"The workflow template {name} is not valid JSON"
             ) from exc
-        return content, version
+        return content, translator, version
 
     @staticmethod
     def _replace_placeholders(content: str, parameters: dict[str, str]) -> str:
@@ -101,11 +111,13 @@ class N8nAdapter(HttpAdapter):
         channel: Channel,
         ctx: ProvisioningContext,
         *,
+        profile: ChannelSourceProfile,
         credential_ref: ExternalRef | None = None,
         parameters: dict[str, str] | None = None,
     ) -> ExternalRef:
-        content, version = self._template(channel)
+        content, translator, version = self._template(profile)
         values: dict[str, str] = {
+            "translator": translator,
             "tenant_slug": ctx.slug,
             "channel": channel.value,
             "webhook_path": f"webhooks/{ctx.slug}/{channel.value}",
@@ -114,7 +126,6 @@ class N8nAdapter(HttpAdapter):
                 credential_ref.external_id if credential_ref is not None else ""
             ),
         }
-        profile = get_channel_profile(channel)
         values["status_map"] = json.dumps(profile.status_map)
         values["mapping_version"] = profile.mapping_version
         if parameters:

@@ -3,7 +3,7 @@ from __future__ import annotations
 import pytest
 
 from admin_api.domain.channels import Channel
-from admin_api.services.ingestion.channel_profiles import get_channel_profile
+from admin_api.services.ingestion.channel_profiles import TEST_FORMAT, get_channel_profile
 from admin_api.services.ingestion.source_config import get_source_config
 from tests.helpers import intake_tenant, run_attempt
 
@@ -21,7 +21,7 @@ async def test_exhausted_delivery_is_visible_and_recovered_event_creates_one_ord
     )
     config = await get_source_config(db_session, result.tenant.id, Channel.RAPPI)
     assert config is not None
-    assert config.retry_policy == get_channel_profile(Channel.RAPPI).retry_policy
+    assert config.retry_policy == get_channel_profile(Channel.RAPPI, TEST_FORMAT).retry_policy
     project = fake_stack.state.convoy
     project["events"] = [
         {

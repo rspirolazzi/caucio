@@ -8,6 +8,9 @@ import pytest
 from admin_api.domain.channels import Channel
 from admin_api.integrations.fakes import build_fake_stack
 from admin_api.integrations.protocols import IntegrationError, ProvisioningContext
+from admin_api.services.ingestion.channel_profiles import TEST_FORMAT, get_channel_profile
+
+PROFILE = get_channel_profile(Channel.RAPPI, TEST_FORMAT)
 
 
 def _context() -> ProvisioningContext:
@@ -61,8 +64,8 @@ async def test_fake_stack_supports_suspension() -> None:
         await stack.keygate.reinstate_license(ref)
     assert exc.value.code == "KEYGATE_LICENSE_REVOKED"
 
-    workflow = await stack.n8n.ensure_workflow(Channel.RAPPI, ctx)
+    workflow = await stack.n8n.ensure_workflow(Channel.RAPPI, ctx, profile=PROFILE)
     await stack.n8n.deactivate_workflow(workflow)
     assert stack.state.inactive_workflows == {workflow.external_id}
-    await stack.n8n.ensure_workflow(Channel.RAPPI, ctx)
+    await stack.n8n.ensure_workflow(Channel.RAPPI, ctx, profile=PROFILE)
     assert stack.state.inactive_workflows == set()

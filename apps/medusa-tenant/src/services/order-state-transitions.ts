@@ -1,4 +1,6 @@
 import type { Pool, PoolClient } from "pg"
+import { wakeChannelActions } from "./channel-actions/dispatcher"
+import { checkChannel, closeOutdated, insertNotices } from "./channel-actions/store"
 import { wakeDispatcher } from "./notifications/dispatcher"
 import { insertOrderEvent } from "./notifications/events"
 import { closeTrackingLink } from "./notifications/tracking-links"
@@ -248,6 +250,8 @@ export async function insertCreationHistory(
     eventId?: string | null
     occurredAt?: string | null
     metadata?: Record<string, unknown> | null
+    /** Without a notice of new order. */
+    silent?: boolean
   }
 ): Promise<string> {
   const result = await client.query(
@@ -270,6 +274,7 @@ export async function insertCreationHistory(
   )
   if (result.rows[0]?.id) {
     const historyId = result.rows[0].id as string
+    if (options.silent) return historyId
     await insertOrderEvent(client, {
       historyId,
       orderId: order.id,
@@ -419,6 +424,7 @@ export async function transitionOrder(
     if (!order) {
       throw new OrderStateTransitionError(404, "STATE_NOT_FOUND", "Order not found")
     }
+    if (order.channel) await checkChannel(client, orderId, toStatus)
     const response = await applyTransitionWithClient(client, order, toStatus, {
       actor: request.actor,
       channel: request.channel ?? "panel",
@@ -426,9 +432,18 @@ export async function transitionOrder(
       reason: request.reason ?? null,
       expectedStatus: request.expectedStatus ?? null,
     })
+    if (order.channel && !response.idempotent) {
+      if (request.actor.type === "user") {
+        await insertNotices(client, order, toStatus, request.actor.id)
+      }
+      await closeOutdated(client, orderId, toStatus)
+    }
     await client.query("COMMIT")
-    // Not awaited: the transition never waits for its notifications.
-    if (!response.idempotent) void wakeDispatcher(pool)
+    // Not awaited: the transition never waits for its notifications, nor for the channel.
+    if (!response.idempotent) {
+      void wakeDispatcher(pool)
+      if (order.channel) wakeChannelActions(pool)
+    }
     console.log(
       JSON.stringify({
         event: "order_state_transition",

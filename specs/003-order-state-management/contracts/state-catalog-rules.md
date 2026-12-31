@@ -82,6 +82,8 @@ con cierres `CANCELLED` y `FAILED` desde los estados no terminales.
 - La arista se busca en la versión fijada al pedido; no en la versión activa.
 - Estas reglas valen para las personas. Lo que informa un canal de venta sigue
   [Evento del canal](../../007-user-panel/contracts/orders.md#evento-del-canal), de SPEC-006.
+- En un pedido de un canal conectado, aceptar, rechazar y cancelar esperan la confirmación del canal:
+  [channel-actions.md](../../008-channel-integrations/contracts/channel-actions.md), de SPEC-007.
 - `from_status == to_status` es un no-op idempotente: no se agrega historial.
 - Una arista inexistente devuelve `422 INVALID_STATE_TRANSITION`, no modifica el pedido y no agrega
   historial.

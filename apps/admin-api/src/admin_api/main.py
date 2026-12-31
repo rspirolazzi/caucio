@@ -7,6 +7,7 @@ from admin_api.api.deps import authorize_operator
 from admin_api.api.internal.notifications import router as notifications_router
 from admin_api.api.v1.admin_activity import router as admin_activity_router
 from admin_api.api.v1.admin_channels import router as admin_channels_router
+from admin_api.api.v1.admin_connections import router as admin_connections_router
 from admin_api.api.v1.admin_licenses import router as admin_licenses_router
 from admin_api.api.v1.admin_operators import router as admin_operators_router
 from admin_api.api.v1.admin_order_states import router as admin_order_states_router
@@ -41,6 +42,7 @@ for router in (
     admin_order_states_router,
     admin_licenses_router,
     admin_channels_router,
+    admin_connections_router,
     admin_operators_router,
     admin_activity_router,
 ):

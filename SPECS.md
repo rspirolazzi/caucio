@@ -532,6 +532,8 @@ Novu. La aplicación llega al Medusa de cada comercio por `/api/{comercio}/` de 
 
 **Prioridad:** P1 — Se puede empezar con mocks y activar por canal
 **Dependencias:** SPEC-002 (pipeline de ingesta)
+**Estado:** Implementada para Rappi y PedidosYa en `specs/008-channel-integrations`, y probada con un simulador: falta el acceso
+real de cada canal. Los demás siguen con el formato de prueba y Cabify queda fuera. Donde difieran, vale esa especificación.
 
 ### Contexto
 Cada canal tiene su propio contrato de webhook, estados nativos y requisitos
@@ -558,8 +560,10 @@ con sandbox/mocks hasta obtener aprobación de cada partner.
 - **Estados nativos**: `WEBHOOK`, `READY`, `SENT`, `TAKEN`, `REJECTED`,
   `TIMEOUT`.
 - **Criterios de aceptación**:
-  - AC-007.4: El workflow mapea `READY → READY`, `SENT → IN_TRANSIT`,
-    `TAKEN → IN_TRANSIT`, `REJECTED/TIMEOUT → CANCELLED/FAILED`.
+  - AC-007.4: El workflow mapea `TAKEN → IN_PREPARATION`,
+    `READY_FOR_PICKUP → READY`, `REJECTED → CANCELLED` y `TIMEOUT → FAILED`.
+    En Rappi, `READY` y `SENT` son anteriores a la aceptación: siguen en
+    `CREATED`.
   - AC-007.5: `WEBHOOK` se trata como evento de creación → `CREATED`.
 
 #### SPEC-007.3 — Mercado Libre
@@ -600,9 +604,8 @@ con sandbox/mocks hasta obtener aprobación de cada partner.
     `hire/hired → CREATED`, `arrived/pick up → IN_TRANSIT`,
     `drop off/terminated → DELIVERED`.
   - AC-007.12: Dedupe por `journey_id + state` con `event_date` para desempate.
-- **Pregunta abierta**:
-  - `[NEEDS CLARIFICATION]` ¿Cabify realmente expone pedidos/journeys como
-    fuente, o solo tracking? Si no expone pedidos, se saca del MVP.
+- **Decisión (2026-12-29)**: fuera del MVP. Transporta envíos y no origina
+  pedidos.
 
 ### Requisitos funcionales transversales
 - RF-007.1: Cada canal tiene un workflow template en n8n versionado.
@@ -611,14 +614,9 @@ con sandbox/mocks hasta obtener aprobación de cada partner.
 - RF-007.4: El rate limiting se configura por workflow y por tenant en n8n.
 
 ### Preguntas abiertas
-- `[NEEDS CLARIFICATION]` ¿Qué canales tienen prioridad para el primer
-  cliente real? (Define el orden de implementación de los workflows.)
-- `[NEEDS CLARIFICATION]` ¿Los payloads de ejemplo se guardan en el repo como
-  fixtures o se generan con un mock server?
-- `[NEEDS CLARIFICATION]` ¿Hay un límite de tasa conocido para Rappi/Uber Eats
-  que debamos documentar por defecto?
-- `[NEEDS CLARIFICATION]` ¿Los workflows de polling (fuentes sin webhook) se
-  implementan en el MVP o quedan para Fase 2?
+Resueltas en [`specs/008-channel-integrations/spec.md`](specs/008-channel-integrations/spec.md): primero Rappi y PedidosYa; los
+ejemplos se guardan en el repositorio y además hay un simulador; se respetan los límites que documenta cada canal; y se
+consulta al canal solo para recuperar pedidos después de un corte.
 
 ---
 
@@ -774,10 +772,6 @@ en tiempo real cuando el dato lo permite.
 | SPEC-004 | ¿Novu por API o SDK? | Integración |
 | SPEC-004 | ¿Credenciales en Novu o en gestor propio? | Seguridad |
 | SPEC-004 | ¿Cuenta del consumidor final o link mágico? | UX |
-| SPEC-007 | ¿Canales prioritarios para el primer cliente? | Roadmap |
-| SPEC-007 | ¿Fixtures en repo o mock server? | Testing |
-| SPEC-007 | ¿Límites de tasa conocidos? | Rate limiting |
-| SPEC-007 | ¿Polling en MVP o Fase 2? | Alcance |
 | SPEC-009 | ¿Cálculo en tiempo real o pre-agregado? | Performance |
 | SPEC-009 | ¿Período máximo de consulta? | Performance |
 | SPEC-009 | ¿Exports síncronos o asíncronos? | UX |

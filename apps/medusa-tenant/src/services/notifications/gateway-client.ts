@@ -5,6 +5,8 @@ export type NotificationEventType =
   | "order.status_changed"
   | "order.cancelled"
   | "ingestion.failed"
+  | "channel.action_failed"
+  | "channel.credentials_rejected"
   | "channel.test"
 
 export interface DeliveryRequest {

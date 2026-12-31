@@ -10,7 +10,7 @@ import respx
 from admin_api.domain.channels import Channel
 from admin_api.integrations.convoy import ConvoyAdapter
 from admin_api.integrations.protocols import ExternalRef, ProvisioningContext
-from admin_api.services.ingestion.channel_profiles import get_channel_profile
+from admin_api.services.ingestion.channel_profiles import TEST_FORMAT, get_channel_profile
 
 
 def _context() -> ProvisioningContext:
@@ -52,7 +52,7 @@ async def test_project_defaults_are_exponential_five_retries_thirty_seconds() ->
 @respx.mock
 @pytest.mark.asyncio
 async def test_subscription_override_uses_channel_profile_retry_policy() -> None:
-    profile = get_channel_profile(Channel.RAPPI)
+    profile = get_channel_profile(Channel.RAPPI, TEST_FORMAT)
     assert profile.retry_policy["retry_count"] == 5
     assert profile.retry_policy["duration"] == 30
     assert profile.retry_policy["type"] == "exponential"

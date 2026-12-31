@@ -11,7 +11,7 @@ from admin_api.domain.channels import Channel
 from admin_api.integrations.convoy import ConvoyAdapter
 from admin_api.integrations.convoy_read import count_pending
 from admin_api.integrations.protocols import ExternalRef, IntegrationError, ProvisioningContext
-from admin_api.services.ingestion.channel_profiles import get_channel_profile
+from admin_api.services.ingestion.channel_profiles import TEST_FORMAT, get_channel_profile
 
 
 def context(channel: Channel = Channel.RAPPI) -> ProvisioningContext:
@@ -91,7 +91,7 @@ async def test_convoy_source_has_hmac_idempotency_profile_and_url() -> None:
             },
         )
     )
-    profile = get_channel_profile(Channel.RAPPI)
+    profile = get_channel_profile(Channel.RAPPI, TEST_FORMAT)
     adapter = ConvoyAdapter(base_url="http://convoy.test", token="personal-token")
     result = await adapter.ensure_source(
         type("Ref", (), {"external_id": "project-1", "metadata": {}})(),  # type: ignore[arg-type]
@@ -231,7 +231,7 @@ async def test_convoy_source_is_found_by_name_in_a_later_page() -> None:
         ExternalRef("project-1"),
         Channel.RAPPI,
         ctx=context(),
-        profile=get_channel_profile(Channel.RAPPI),
+        profile=get_channel_profile(Channel.RAPPI, TEST_FORMAT),
     )
     assert (result.external_id, result.metadata["url"]) == ("source-1", "http://mine")
     body = json.loads(update.calls[0].request.content)
@@ -251,7 +251,7 @@ async def test_convoy_hmac_update_keeps_the_name_and_type() -> None:
     await adapter.update_source(
         ExternalRef("project-1"),
         "source-1",
-        profile=get_channel_profile(Channel.RAPPI),
+        profile=get_channel_profile(Channel.RAPPI, TEST_FORMAT),
         hmac_secret="hmac-secret",
     )
     body = json.loads(update.calls[0].request.content)
@@ -277,7 +277,7 @@ async def test_convoy_search_has_no_page_limit() -> None:
         ExternalRef("project-1"),
         Channel.RAPPI,
         ctx=context(),
-        profile=get_channel_profile(Channel.RAPPI),
+        profile=get_channel_profile(Channel.RAPPI, TEST_FORMAT),
     )
     assert result.external_id == "source-1"
 

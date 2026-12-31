@@ -121,6 +121,23 @@ def postgres_container(postgres_server_url: str):
     database.stop()
 
 
+@pytest_asyncio.fixture
+async def redis_client():
+    """An empty database of a real Redis. TEST_REDIS_URL is like TEST_POSTGRES_URL.
+
+    It is erased, so the address must be of a server only for tests.
+    """
+    url = os.environ.get("TEST_REDIS_URL")
+    if not url:
+        pytest.skip("TEST_REDIS_URL is required")
+    from redis.asyncio import Redis
+
+    async with Redis.from_url(url) as client:
+        await client.flushdb()
+        yield client
+        await client.flushdb()
+
+
 @pytest.fixture(scope="session")
 def redis_container():
     if not _docker_available():

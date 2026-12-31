@@ -1,0 +1,28 @@
+{
+  "channel": "rappi",
+  "mapping_version": "rappi-v1",
+  "currency": "ARS",
+  "store_id": "30000011",
+  "chain_id": "",
+  "answer_minutes": 4,
+  "status_map": {
+    "new_order": "CREATED",
+    "SENT": "CREATED",
+    "taken_visible_order": "IN_PREPARATION",
+    "ready_for_pick_up": "READY",
+    "hand_to_domiciliary": "IN_TRANSIT",
+    "close_order": "DELIVERED",
+    "cancel_by_user": "CANCELLED",
+    "canceled_with_charge": "CANCELLED",
+    "cancel_without_charges": "CANCELLED",
+    "cancel_by_support": "CANCELLED",
+    "cancel_by_support_with_charge": "CANCELLED",
+    "cancel_by_application_user": "CANCELLED",
+    "canceled_from_cms": "CANCELLED",
+    "canceled_by_fraud_automation": "CANCELLED",
+    "canceled_store_closed": "CANCELLED",
+    "cancel_by_sk_with_charge": "CANCELLED",
+    "REJECTED": "CANCELLED",
+    "TIMEOUT": "FAILED"
+  }
+}

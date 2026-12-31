@@ -1,0 +1,32 @@
+{
+  "about": "Cambio de estado",
+  "notice": {
+    "event_id": "rappi:392625:close_order",
+    "event": "close_order",
+    "sent_at": "2026-12-29T15:00:00Z",
+    "payload": {
+      "event": "close_order",
+      "order_id": "392625",
+      "store_id": "30000011"
+    }
+  },
+  "expected": {
+    "channel": "rappi",
+    "mapping_version": "rappi-v1",
+    "channel_contract": "rappi-v1",
+    "updated_at": "2026-12-29T15:00:00Z",
+    "event_id": "rappi:392625:close_order",
+    "external_order_id": "392625",
+    "status": "DELIVERED",
+    "raw_status": "close_order",
+    "mapping_missing": false,
+    "partial": true
+  },
+  "absent": [
+    "items",
+    "customer",
+    "total",
+    "respond_by",
+    "fulfilment"
+  ]
+}

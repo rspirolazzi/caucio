@@ -57,6 +57,37 @@ CHANNEL_CHANGE_DURATION = Histogram(
     buckets=(0.5, 1, 2, 5, 10, 20, 30, 60, 120, 300),
     registry=REGISTRY,
 )
+CHANNEL_NOTICES = Counter(
+    "admin_api_channel_notices_total",
+    "Notices that a channel sent to the gateway by outcome: accepted, rejected or unavailable",
+    ["channel", "event", "outcome"],
+    registry=REGISTRY,
+)
+CHANNEL_ACTIONS = Counter(
+    "admin_api_channel_actions_total",
+    "Attempts to tell a channel what a merchant did: confirmed, refused or its error code",
+    ["channel", "kind", "outcome"],
+    registry=REGISTRY,
+)
+CHANNEL_CONFIRMATION = Histogram(
+    "admin_api_channel_confirmation_seconds",
+    "Time from what a person did until the channel confirmed it, with every attempt",
+    ["channel", "kind"],
+    buckets=(0.25, 0.5, 1, 2, 5, 10, 30, 60, 120, 300, 900, 3600),
+    registry=REGISTRY,
+)
+CHANNEL_RECOVERIES = Counter(
+    "admin_api_channel_recoveries_total",
+    "Passes over the connections of a channel by outcome: completed, limited or failed",
+    ["channel", "outcome"],
+    registry=REGISTRY,
+)
+CHANNEL_RECOVERED_NOTICES = Counter(
+    "admin_api_channel_recovered_notices_total",
+    "Notices that did not arrive and the platform wrote with what the channel listed",
+    ["channel"],
+    registry=REGISTRY,
+)
 OPERATOR_LOGINS = Counter(
     "admin_api_operator_logins_total",
     "Attempts to enter the admin panel by outcome: succeeded, setup or rejected",

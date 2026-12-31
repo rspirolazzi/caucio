@@ -14,6 +14,8 @@ from admin_api.domain.channels import Channel
 class ChannelChangeAction(str, Enum):
     ADD = "add"
     REMOVE = "remove"
+    CONNECT = "connect"
+    DISCONNECT = "disconnect"
 
 
 class ChannelChangeStatus(str, Enum):

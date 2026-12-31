@@ -49,6 +49,8 @@ celery_app.conf.update(
         "admin_api.sync_ingress_routes": {"queue": "licensing"},
         "admin_api.run_channel_change": {"queue": "licensing"},
         "admin_api.recover_channel_changes": {"queue": "licensing"},
+        # Also its own: it waits for the channels, and a suspension cannot wait for them.
+        "admin_api.reconcile_channel_orders": {"queue": "channels"},
     },
     beat_schedule={
         "recover-stale-provisioning-attempts": {
@@ -68,6 +70,18 @@ celery_app.conf.update(
             "task": "admin_api.recover_channel_changes",
             "schedule": 60.0,
             "options": {"expires": 55},
+        },
+        "reconcile-orders-of-rappi": {
+            "task": "admin_api.reconcile_channel_orders",
+            "schedule": 60.0,
+            "args": ("rappi",),
+            "options": {"expires": 55},
+        },
+        "reconcile-orders-of-pedidosya": {
+            "task": "admin_api.reconcile_channel_orders",
+            "schedule": 120.0,
+            "args": ("pedidosya",),
+            "options": {"expires": 115},
         },
         "report-ingestion-failures": {
             "task": "admin_api.report_ingestion_failures",
@@ -105,3 +119,17 @@ def publish_user_panel(**_: Any) -> None:
         )
     except OSError:
         logger.exception("user_panel_route_not_written")
+
+
+@worker_ready.connect
+def publish_simulator(**_: Any) -> None:
+    """The settings refuse these addresses in production, so there it is only removed."""
+    if not settings.traefik_dynamic_dir:
+        return
+    url = settings.channel_sandbox_rappi_url or settings.channel_sandbox_pedidosya_url
+    try:
+        build_route_writer(settings).write_simulator_route(
+            host=settings.simulator_host, simulator_url=url
+        )
+    except OSError:
+        logger.exception("simulator_route_not_written")

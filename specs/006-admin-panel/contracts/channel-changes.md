@@ -1,4 +1,4 @@
-# Contrato: agregar y quitar canales
+# Contrato: agregar, quitar y conectar canales
 
 **API**: [admin-panel.openapi.yaml](admin-panel.openapi.yaml) | **Modelo**: [../data-model.md](../data-model.md)
 
@@ -16,6 +16,9 @@ Una transacción con la fila del comercio bloqueada. Responde `202` con el cambi
 | Agregar por encima del plan | `409 PLAN_SOURCE_LIMIT_EXCEEDED`, con el mismo cálculo que al habilitar |
 | Quitar uno que no está | `404 CHANNEL_NOT_SELECTED` |
 | Quitar el único | `409 LAST_CHANNEL` |
+| Conectar o desconectar con un `connect` en `incomplete` | Lo pasa a `cancelled` y se acepta |
+
+Lo propio de conectar está en [panels.md](../../008-channel-integrations/contracts/panels.md).
 
 ## Pasos
 
@@ -24,10 +27,21 @@ Una transacción con la fila del comercio bloqueada. Responde `202` con el cambi
 | Agregar | `n8n_workflow` | Crea el workflow de la plantilla vigente |
 | Agregar | `convoy_objects` | Crea endpoint, source y subscription |
 | Agregar | `source_config` | Guarda la configuración en `pending_credentials` |
+| Quitar | `channel_registration` | Solo si está conectado: le pide al canal que no envíe más |
 | Quitar | `ingress_route` | Retira la ruta pública |
 | Quitar | `convoy_objects` | Borra subscription, source y endpoint de ese canal |
 | Quitar | `n8n_workflow` | Desactiva y borra el workflow |
-| Quitar | `source_config` | Borra los secretos del canal y su configuración |
+| Quitar | `source_config` | Borra los secretos del canal, su conexión y su configuración |
+| Conectar | `credentials` | Vuelve a comprobar claves y local, y prepara el formato real con su clave de firma |
+| Conectar | `n8n_workflow`, `convoy_objects`, `source_config` | Pasa el workflow y el source al formato real |
+| Conectar | `ingress_route` | Publica la ruta y deja el canal en `configured` |
+| Conectar | `channel_registration` | En Rappi, registra los avisos y guarda sus claves de firma |
+| Desconectar | `channel_registration`, `ingress_route` | Le pide al canal que no envíe más y retira la ruta |
+| Desconectar | `n8n_workflow`, `convoy_objects`, `source_config` | Vuelve al formato de prueba, sin secreto |
+| Desconectar | `credentials` | Borra las claves y la conexión |
+
+Si el canal rechaza las claves al desconectar o quitar, se sigue igual: no hay forma de avisarle. Si no contesta, queda
+`incomplete` para reintentar.
 
 ## Ejecución
 

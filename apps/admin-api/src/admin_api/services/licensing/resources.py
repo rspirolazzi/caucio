@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from admin_api.domain.ingestion import ChannelSourceConfig, SourceConfigStatus
 from admin_api.domain.tenant import TenantChannel
 from admin_api.integrations.protocols import ExternalRef
+from admin_api.services.ingestion.channel_profiles import current_profile
 from admin_api.services.provisioning.intake import latest_attempt
 from admin_api.services.provisioning.state import get_resource_by_type
 
@@ -42,13 +43,20 @@ async def source_configs(session: AsyncSession, tenant_id: uuid.UUID) -> list[Ch
 
 
 async def route_names(session: AsyncSession, tenant_id: uuid.UUID) -> list[str]:
-    """Also of the channels that are being removed, because their route may still be there."""
+    """What a suspension takes away: those of channel-gateway stay, and it answers by itself.
+
+    Also of the channels that are being removed, because their route may still be there.
+    """
     result = await session.scalars(
-        select(ChannelSourceConfig.route_name)
+        select(ChannelSourceConfig)
         .where(ChannelSourceConfig.tenant_id == tenant_id)
         .order_by(ChannelSourceConfig.channel)
     )
-    return list(result)
+    return [
+        config.route_name
+        for config in result
+        if not current_profile(config.channel, config).through_gateway
+    ]
 
 
 async def count_enabled_sources(session: AsyncSession, tenant_id: uuid.UUID) -> int:

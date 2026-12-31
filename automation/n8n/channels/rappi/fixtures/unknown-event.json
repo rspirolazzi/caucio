@@ -1,0 +1,19 @@
+{
+  "about": "Un suceso que no está documentado: sin cambio, con alerta",
+  "notice": {
+    "event_id": "rappi:392625:constructor",
+    "event": "constructor",
+    "sent_at": "2026-12-29T15:00:00Z",
+    "payload": {
+      "event": "constructor",
+      "order_id": "392625",
+      "store_id": "30000011"
+    }
+  },
+  "expected": {
+    "status": null,
+    "raw_status": "constructor",
+    "mapping_missing": true,
+    "partial": true
+  }
+}

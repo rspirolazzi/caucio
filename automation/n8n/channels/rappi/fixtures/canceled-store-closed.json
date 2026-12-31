@@ -1,0 +1,25 @@
+{
+  "about": "Cancelación",
+  "notice": {
+    "event_id": "rappi:392625:canceled_store_closed",
+    "event": "canceled_store_closed",
+    "sent_at": "2026-12-29T15:00:00Z",
+    "payload": {
+      "event": "canceled_store_closed",
+      "order_id": "392625",
+      "store_id": "30000011"
+    }
+  },
+  "expected": {
+    "status": "CANCELLED",
+    "raw_status": "canceled_store_closed",
+    "mapping_missing": false,
+    "partial": true,
+    "fulfilment": {
+      "cancel_reason": "canceled_store_closed"
+    }
+  },
+  "absent": [
+    "items"
+  ]
+}

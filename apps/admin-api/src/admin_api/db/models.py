@@ -2,6 +2,7 @@
 
 from admin_api.domain.activity import OperatorActivity
 from admin_api.domain.channel_changes import ChannelChange
+from admin_api.domain.connections import ChannelConnection
 from admin_api.domain.ingestion import ChannelSourceConfig, SourceConfigStatus
 from admin_api.domain.licensing import (
     LicenseAuditLog,
@@ -21,6 +22,7 @@ from admin_api.domain.tenant import Tenant, TenantChannel
 
 __all__ = [
     "ChannelChange",
+    "ChannelConnection",
     "ChannelSourceConfig",
     "LicenseAuditLog",
     "LicenseOperation",

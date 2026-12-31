@@ -160,7 +160,7 @@ contenedor nunca recibe la clave de Novu ni guarda credenciales de proveedores.
 | Job | Frecuencia | Función |
 |---|---|---|
 | `notification-dispatch` | Cada minuto | Retoma lo pendiente y registra cuánto espera |
-| `notification-retention` | Diaria, 06:30 UTC | Borra lo cerrado hace más de 90 días y los contactos sin uso |
+| `notification-retention` | Diaria, 06:30 UTC | Borra lo cerrado hace más de 90 días, los contactos sin uso y, a los 7 días, los sucesos cuyo pedido nunca llegó (con alerta) |
 
 La operación está en [`docs/runbooks/notifications.md`](../../docs/runbooks/notifications.md).
 
@@ -185,6 +185,19 @@ Si no puede leer el estado, responde `503`. Una ruta nueva queda bloqueada por d
 `src/api/panel/` es la API de la aplicación del comerciante, según su
 [contrato](../../specs/007-user-panel/contracts/user-panel.openapi.yaml). Es lo único que Traefik publica de este contenedor
 en el dominio de la aplicación. `Migration20260101000006.ts` agrega las sesiones, la actividad y sus índices.
+
+`Migration20260101000007.ts` agrega lo que usan los canales reales (SPEC-007): el plazo y la entrega del pedido, las acciones que
+se le informan al canal y los sucesos que llegan antes que su pedido.
+
+`src/services/channel-actions/` responde a los canales reales:
+
+- `rules.ts`: qué admite cada canal, con sus tiempos y motivos.
+- `store.ts`: guarda cada decisión. Hay una sola en curso por pedido.
+- `dispatcher.ts`: la envía a `channel-gateway` (`CHANNEL_GATEWAY_URL`), reintenta, y revisa los vencimientos. Un job lo llama
+  cada minuto; una decisión nueva, en el momento.
+
+Con un canal conectado, salir de `CREATED` y cancelar solo se hacen así: `/transitions` responde `409 CHANNEL_ACTION_REQUIRED`,
+también en `/internal`.
 
 - Toda ruta se escribe con `panelRoute(rol, …)` de `src/lib/panel-routes.ts`, que comprueba la sesión, el origen y el rol.
   `tests/contract/test_user_panel_permissions.py` de `apps/admin-api` falla si una ruta no está en el contrato o no

@@ -1,0 +1,15 @@
+{
+  "about": "Sin el número del pedido no se puede guardar",
+  "notice": {
+    "event_id": "rappi::arrive",
+    "event": "arrive",
+    "sent_at": "2026-12-29T15:00:00Z",
+    "payload": {
+      "event": "arrive",
+      "store_id": "30000011"
+    }
+  },
+  "invalid": {
+    "reason": "Missing event_id, event or order_id"
+  }
+}

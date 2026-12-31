@@ -36,6 +36,10 @@ paths:
         El canal informa lo que ya pasó: puede saltear pasos, y el pedido avanza con una sola
         entrada. Si informa uno anterior, o el pedido ya está cerrado, el pedido conserva su
         estado y status_applied es falso. Reglas en SPEC-006, contracts/orders.md.
+        Con status null y mapping_missing false el suceso no informa un estado: se guarda
+        raw_status y se conserva channel_status.
+        En un pedido con channel_contract, un aviso con updated_at anterior al último no pisa sus
+        datos. Reglas en SPEC-007, contracts/channel-events.md.
         422 INVALID_STATE_TRANSITION solo si el estado no existe en la versión del pedido, y
         entonces no se crea ni se modifica nada.
       parameters:
@@ -55,6 +59,14 @@ paths:
                 $ref: '#/components/schemas/OrderUpsertResponse'
         '201':
           description: Pedido creado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrderUpsertResponse'
+        '202':
+          description: >-
+            Suceso parcial de un pedido que todavía no llegó. Se guarda y se aplica al crearlo;
+            order_id, status y state_catalog_version son null
           content:
             application/json:
               schema:
@@ -212,6 +224,10 @@ components:
         options:
           type: object
           additionalProperties: true
+        channel_item:
+          type: object
+          description: Lo que el canal pide devolver al responder.
+          additionalProperties: true
       additionalProperties: true
     OrderUpsertRequest:
       type: object
@@ -264,12 +280,32 @@ components:
         updated_at:
           type: string
           format: date-time
+        channel_contract:
+          type: string
+          nullable: true
+          pattern: '^[\w-]{1,32}$'
+          description: Formato de un canal real. Se fija al crear el pedido.
+        respond_by:
+          type: string
+          format: date-time
+          nullable: true
+          description: Vencimiento para responder. Se fija al crear el pedido.
+        fulfilment:
+          type: object
+          nullable: true
+          description: Datos de la entrega. Un suceso parcial los suma; un pedido completo los reemplaza.
+          additionalProperties: true
+        partial:
+          type: boolean
+          default: false
+          description: Suceso sin el pedido completo.
     OrderUpsertResponse:
       type: object
       required: [order_id, created, updated, status_applied, raw_status, state_catalog_version, mapping_version]
       properties:
         order_id:
           type: string
+          nullable: true
         created:
           type: boolean
         updated:
@@ -289,6 +325,7 @@ components:
           nullable: true
         state_catalog_version:
           type: integer
+          nullable: true
           minimum: 1
           description: Versión del catálogo de estados fijada al pedido.
         mapping_version:

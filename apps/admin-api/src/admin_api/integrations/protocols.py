@@ -209,6 +209,7 @@ class N8nAdapter(Protocol):
         channel: Channel,
         ctx: ProvisioningContext,
         *,
+        profile: Any,
         credential_ref: ExternalRef | None = None,
         parameters: dict[str, str] | None = None,
     ) -> ExternalRef: ...
@@ -330,6 +331,23 @@ class MedusaAdapter(Protocol):
         *,
         internal_token: str | None = None,
     ) -> None: ...
+
+    async def report_credentials_rejected(
+        self, instance_ref: ExternalRef, channel: str, *, internal_token: str | None = None
+    ) -> None: ...
+
+    async def count_open_channel_orders(
+        self, instance_ref: ExternalRef, channel: str, *, internal_token: str | None = None
+    ) -> int: ...
+
+    async def compare_channel_orders(
+        self,
+        instance_ref: ExternalRef,
+        channel: str,
+        order_ids: list[str],
+        *,
+        internal_token: str | None = None,
+    ) -> dict[str, Any]: ...
 
     async def health(self, instance_ref: ExternalRef) -> HealthResult: ...
 

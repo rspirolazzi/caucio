@@ -1,10 +1,7 @@
 import type { MedusaRequest, MedusaResponse } from "@medusajs/framework/http"
-import { Pool } from "pg"
-import { buildDatabaseUrl } from "../../../lib/db"
+import { pool } from "../../../lib/pool"
 import { authorizeInternal } from "../../../lib/internal-auth"
 import { readAccess, setAccess } from "../../../lib/tenant-access"
-
-const pool = new Pool({ connectionString: buildDatabaseUrl() })
 
 export async function GET(req: MedusaRequest, res: MedusaResponse): Promise<void> {
   if (!authorizeInternal(req, res)) return

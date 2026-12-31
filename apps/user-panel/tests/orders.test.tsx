@@ -1,3 +1,5 @@
+import { render, screen } from "@testing-library/react-native";
+import { OrderRow } from "@/components/orders/order-row";
 import { describeAddress, describeAll, formatDate, formatMoney } from "@/lib/format";
 import { newKey } from "@/lib/new-key";
 import {
@@ -72,4 +74,16 @@ it("makes keys that the API accepts, and a different one each time", () => {
   const keys = Array.from({ length: 1000 }, newKey);
   expect(new Set(keys).size).toBe(1000);
   for (const key of keys) expect(key).toMatch(/^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/);
+});
+
+it("tells the scheduled time in the list, only if there is one", async () => {
+  const one = {
+    id: "o", reference: "R-1", channel: "rappi", status: { code: "CREATED", label: "Creado" }, customer_name: null,
+    total: null, currency: null, created_at: "2026-05-10T12:00:00Z", needs_review: false, respond_by: null, can_answer: false, channel_action: null,
+    scheduled_for: null as string | null,
+  };
+  const view = await render(<OrderRow order={one} href="/uno/orders/o" />);
+  expect(screen.queryByText(/Programado/)).toBeNull();
+  await view.rerender(<OrderRow order={{ ...one, scheduled_for: "2020-05-10T12:00:00Z" }} href="/uno/orders/o" />);
+  expect(screen.getByText(/^Programado para 10.*2020/)).toBeTruthy();
 });

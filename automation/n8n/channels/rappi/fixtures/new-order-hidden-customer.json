@@ -1,0 +1,47 @@
+{
+  "about": "Comprador oculto, fecha sin zona horaria y una entrega que no conocemos",
+  "notice": {
+    "event_id": "rappi:392625:new_order",
+    "event": "new_order",
+    "sent_at": "2026-12-29T15:00:00Z",
+    "payload": {
+      "order_detail": {
+        "order_id": "392625",
+        "delivery_method": "drone",
+        "created_at": "2026-12-29 14:59:58",
+        "totals": {
+          "total_order": 184.1
+        },
+        "items": [
+          {
+            "id": "1",
+            "name": "Pizza",
+            "price": 184.1,
+            "quantity": 1
+          }
+        ]
+      },
+      "store": {
+        "internal_id": "30000011"
+      },
+      "customer": {
+        "first_name": "***",
+        "last_name": "I*****",
+        "phone_number": "***"
+      }
+    }
+  },
+  "expected": {
+    "status": "CREATED",
+    "created_at": "2026-12-29T15:00:00Z",
+    "items": [
+      {
+        "title": "Pizza"
+      }
+    ]
+  },
+  "absent": [
+    "customer",
+    "fulfilment"
+  ]
+}

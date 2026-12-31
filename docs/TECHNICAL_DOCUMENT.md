@@ -212,6 +212,11 @@ referencias.
 
 - **Webhooks** (PedidosYa, Rappi, Glovo, Uber Eats, ML en su mayoría):
   entran por **Convoy → n8n → Medusa**.
+- **`channel-gateway`** va delante de Convoy solo para Rappi: su firma incluye la hora y exige contestar un control del
+  local, dos cosas que Convoy no hace. También es el único que le habla a los canales: Medusa le pide aceptar, rechazar o
+  avisar, y nunca tiene sus claves. Es un proceso aparte de la API para que reiniciarla no apague locales.
+- **Recuperación**: `admin-channel-worker` le pregunta a Rappi y PedidosYa qué pedidos tienen y entrega a Convoy los que
+  faltan. No reemplaza al webhook. Ver [channel-integrations](runbooks/channel-integrations.md).
 - **Polling** (fuentes que solo exponen consulta periódica): **no pasan por
   Convoy**. Se resuelven con un **Schedule Trigger en n8n** dentro del
   proyecto del tenant, que consulta la API, normaliza y llama a Medusa.
@@ -230,6 +235,8 @@ referencias.
   Admin guarda el límite asignado; el workflow lo lee y ajusta frecuencia).
 - **Convoy** maneja reintentos y backoff para webhooks salientes; para
   llamadas entrantes a APIs de partners, el límite vive en n8n.
+- **Rappi y PedidosYa** son la excepción: n8n no los llama. El límite de cada cuenta se cuenta en Redis y lo comparten
+  `channel-gateway` y la recuperación, que deja lugar a las respuestas de las personas.
 - Ante `429` con `Retry-After`, el workflow respeta el header.
 
 ---
@@ -412,7 +419,7 @@ es el entitlement `max_sources`; se lee de Keygate en cada alta y al habilitar u
 
 Suspender y reactivar son operaciones asíncronas: la API responde `202` y las ejecuta
 `admin-license-worker`, en una cola propia para no esperar detrás de un alta. Ese worker también agrega y quita
-canales y sincroniza las rutas.
+canales y sincroniza las rutas. `admin-channel-worker` recupera, también en su propia cola, los pedidos cuyo aviso se perdió.
 
 | Orden al suspender | Paso | Efecto |
 |---|---|---|

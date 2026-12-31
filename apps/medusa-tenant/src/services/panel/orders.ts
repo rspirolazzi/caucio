@@ -1,12 +1,30 @@
 import type { Pool } from "pg"
 import type { PanelRole } from "../../lib/panel-actor"
 import { type Cursor, cursorTime, PanelError, writeCursor } from "../../lib/panel-routes"
+import { CONNECTED, DECIDING } from "../channel-actions/conditions"
+import type { ActionKind } from "../channel-actions/rules"
+import { loadOptions } from "../channel-actions/store"
 import { getActiveVersion, loadStateLabels } from "../order-state-catalog"
 import { transitionOrder } from "../order-state-transitions"
 
 export interface StateRef {
   code: string
   label: string
+}
+
+/** What somebody decided with the channel, and how it went. */
+export interface ChannelAction {
+  id: string
+  kind: ActionKind
+  status: "pending" | "sending" | "confirmed" | "refused" | "failed" | "obsolete"
+  /** False if the channel has no such action, or it was not told. */
+  notified: boolean
+  minutes: number | null
+  reason: string | null
+  author: string | null
+  error_code: string | null
+  created_at: string
+  finished_at: string | null
 }
 
 export interface OrderSummary {
@@ -19,6 +37,12 @@ export interface OrderSummary {
   currency: string | null
   created_at: string
   needs_review: boolean
+  /** When the channel stops waiting for an answer. Null if it is already answered. */
+  respond_by: string | null
+  scheduled_for: string | null
+  /** Whether this person can accept or reject it now. */
+  can_answer: boolean
+  channel_action: (ChannelAction & { can_retry: boolean }) | null
 }
 
 export interface OrderQuery {
@@ -32,7 +56,12 @@ export interface OrderQuery {
   cursor: Cursor | null
 }
 
-interface SummaryRow extends Omit<OrderSummary, "status" | "created_at"> {
+interface SummaryRow
+  extends Omit<OrderSummary, "status" | "created_at" | "respond_by" | "can_answer" | "channel_action"> {
+  respond_by: Date | null
+  answerable: boolean
+  retryable: boolean
+  last_action: ChannelAction | null
   canonical_status: string
   state_catalog_version: number
   created_at: Date
@@ -42,6 +71,22 @@ interface SummaryRow extends Omit<OrderSummary, "status" | "created_at"> {
 // Before it has a channel, the order is still being saved.
 export const VISIBLE = "o.channel IS NOT NULL"
 
+const iso = (column: string) => `to_char(${column} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`
+
+const ACTION = `json_build_object(
+  'id', a.id, 'kind', a.kind, 'status', a.status, 'notified', a.notified, 'minutes', a.minutes,
+  'reason', a.reason, 'error_code', a.error_code, 'created_at', ${iso("a.created_at")},
+  'finished_at', ${iso("a.finished_at")},
+  'author', COALESCE((SELECT p.email FROM panel_user p WHERE p.id::text = a.requested_by),
+                     a.requested_by))`
+
+const IN_TIME = `(o.canonical_status = 'CREATED' AND COALESCE(o.respond_by > now(), true))`
+
+// The last one, also for the list.
+const FROM = `"order" o LEFT JOIN LATERAL (
+  SELECT a.kind, a.status, ${ACTION} AS action FROM channel_action a
+   WHERE a.order_id = o.id ORDER BY a.created_at DESC, a.id DESC LIMIT 1) last ON true`
+
 const SUMMARY = `
   o.id, COALESCE(o.external_order_id, o.id) AS reference, o.channel, o.canonical_status,
   o.state_catalog_version, NULLIF(trim(o.external_customer->>'name'), '') AS customer_name,
@@ -49,7 +94,14 @@ const SUMMARY = `
   ${cursorTime("o.created_at")} AS position,
   (o.status_mapping_missing OR o.channel_moved_after_close
     OR (o.channel_status IN ('CANCELLED', 'FAILED') AND o.channel_status <> o.canonical_status)
-  ) IS TRUE AS needs_review`
+  ) IS TRUE AS needs_review,
+  CASE WHEN o.canonical_status = 'CREATED' THEN o.respond_by END AS respond_by,
+  o.fulfilment->>'scheduled_for' AS scheduled_for,
+  (${IN_TIME} AND ${CONNECTED} AND NOT ${DECIDING}) AS answerable,
+  last.action AS last_action,
+  (last.status = 'failed' AND CASE WHEN last.kind IN ('accept', 'reject') THEN ${IN_TIME}
+    ELSE o.canonical_status NOT IN ('CREATED', 'CANCELLED', 'FAILED', 'DELIVERED') END
+  ) IS TRUE AS retryable`
 
 /** Without accents nor capitals. The database does the same with `plainSql`. */
 export const plain = (value: string) =>
@@ -74,7 +126,7 @@ const stateOf = (labels: Map<string, string> | undefined, code: string): StateRe
   label: labels?.get(code) ?? code,
 })
 
-function toSummary(row: SummaryRow, labels: Labels): OrderSummary {
+function toSummary(row: SummaryRow, labels: Labels, role: PanelRole): OrderSummary {
   return {
     id: row.id,
     reference: row.reference,
@@ -85,12 +137,20 @@ function toSummary(row: SummaryRow, labels: Labels): OrderSummary {
     currency: row.currency,
     created_at: row.created_at.toISOString(),
     needs_review: row.needs_review,
+    respond_by: row.respond_by?.toISOString() ?? null,
+    scheduled_for: row.scheduled_for,
+    can_answer: role !== "read" && row.answerable,
+    channel_action: row.last_action && {
+      ...row.last_action,
+      can_retry: role !== "read" && row.retryable,
+    },
   }
 }
 
 export async function listOrders(
   pool: Pool,
-  query: OrderQuery
+  query: OrderQuery,
+  role: PanelRole
 ): Promise<{ items: OrderSummary[]; next_cursor: string | null }> {
   const values: unknown[] = []
   const add = (value: unknown) => `$${values.push(value)}`
@@ -107,7 +167,7 @@ export async function listOrders(
     where.push(`(o.created_at, o.id) < (${add(at)}::timestamptz, ${add(id)})`)
   }
   const found = await pool.query<SummaryRow>(
-    `SELECT ${SUMMARY} FROM "order" o
+    `SELECT ${SUMMARY} FROM ${FROM}
       WHERE ${where.join(" AND ")}
       ORDER BY o.created_at DESC, o.id DESC
       LIMIT ${add(query.limit + 1)}`,
@@ -117,7 +177,7 @@ export async function listOrders(
   const last = rows.at(-1)
   const labels = await loadLabels(pool, rows.map((row) => row.state_catalog_version))
   return {
-    items: rows.map((row) => toSummary(row, labels)),
+    items: rows.map((row) => toSummary(row, labels, role)),
     next_cursor:
       last && found.rows.length > rows.length ? writeCursor({ at: last.position, id: last.id }) : null,
   }
@@ -180,6 +240,7 @@ async function loadItems(pool: Pool, orderId: string) {
     [orderId]
   )
   return found.rows.map(({ title, quantity, unit_price: price, metadata }) => ({
+    id: asText(metadata?.external_item_id),
     title,
     quantity: Number(quantity),
     unit_price: metadata?.price_missing === true ? null : price,
@@ -215,6 +276,16 @@ async function loadHistory(pool: Pool, orderId: string, labels: Map<string, stri
   }))
 }
 
+/** The actions before the last one, from the newest to the oldest. */
+async function loadPreviousActions(pool: Pool, orderId: string): Promise<ChannelAction[]> {
+  const found = await pool.query<{ action: ChannelAction }>(
+    `SELECT ${ACTION} AS action FROM channel_action a
+      WHERE a.order_id = $1 ORDER BY a.created_at DESC, a.id DESC OFFSET 1`,
+    [orderId]
+  )
+  return found.rows.map(({ action }) => action)
+}
+
 const orderNotFound = () => new PanelError(404, "ORDER_NOT_FOUND", "The order does not exist")
 const isOrderId = (value: string) => /^[\w:.-]{1,255}$/.test(value)
 
@@ -236,11 +307,15 @@ export async function loadOrder(pool: Pool, orderId: string, role: PanelRole) {
       channel_status: string | null
       status_mapping_missing: boolean
       external_created_at: Date | null
+      fulfilment: unknown
+      connected: boolean
+      deciding: boolean
     }
   >(
     `SELECT ${SUMMARY}, o.external_customer, o.notification_consumer_id, o.raw_status,
-            o.channel_status, o.status_mapping_missing, o.external_created_at
-       FROM "order" o WHERE o.id = $1 AND ${VISIBLE}`,
+            o.channel_status, o.status_mapping_missing, o.external_created_at,
+            o.fulfilment, ${CONNECTED} AS connected, ${DECIDING} AS deciding
+       FROM ${FROM} WHERE o.id = $1 AND ${VISIBLE}`,
     [orderId]
   )
   const row = found.rows[0]
@@ -248,8 +323,9 @@ export async function loadOrder(pool: Pool, orderId: string, role: PanelRole) {
   const version = row.state_catalog_version
   const labels = await loadLabels(pool, [version])
   const ofVersion = labels.get(version)
+  // Until the channel answers, nothing else can change it.
   const next =
-    role === "read"
+    role === "read" || (row.connected && (row.deciding || row.canonical_status === "CREATED"))
       ? []
       : (
           await pool.query<{ code: string }>(
@@ -261,17 +337,30 @@ export async function loadOrder(pool: Pool, orderId: string, role: PanelRole) {
               ORDER BY state.sort_order`,
             [version, row.canonical_status]
           )
-        ).rows
+        ).rows.filter(({ code }) => !row.connected || code !== "CANCELLED")
+  const options = row.connected && role !== "read" ? await loadOptions(pool, orderId) : null
+  const summary = toSummary(row, labels, role)
+  // The order can be further than where the channel admits it.
+  if (summary.channel_action?.kind === "cancel" && row.connected && !options?.cancel) {
+    summary.channel_action.can_retry = false
+  }
   return {
-    ...toSummary(row, labels),
+    ...summary,
     items: await loadItems(pool, orderId),
     customer: toCustomer(asObject(row.external_customer), row.notification_consumer_id),
+    fulfilment: asObject(row.fulfilment),
     raw_status: row.raw_status,
-    channel_status: row.channel_status && stateOf(ofVersion, row.channel_status),
+    // A real channel only stays behind of what was done here, and that is not a difference.
+    channel_status:
+      row.channel_status && (!row.connected || row.needs_review)
+        ? stateOf(ofVersion, row.channel_status)
+        : null,
     status_unknown: row.status_mapping_missing,
     channel_created_at: row.external_created_at?.toISOString() ?? null,
     next_states: next.map(({ code }) => stateOf(ofVersion, code)),
     history: await loadHistory(pool, orderId, ofVersion),
+    channel_options: options,
+    channel_history: await loadPreviousActions(pool, orderId),
   }
 }
 

@@ -1,8 +1,5 @@
-import { Pool } from "pg"
-import { buildDatabaseUrl } from "../lib/db"
+import { pool } from "../lib/pool"
 import { logPending, wakeDispatcher } from "../services/notifications/dispatcher"
-
-const pool = new Pool({ connectionString: buildDatabaseUrl(), max: 2 })
 
 /**
  * Backup of the immediate dispatch: it picks up what was left pending by a restart

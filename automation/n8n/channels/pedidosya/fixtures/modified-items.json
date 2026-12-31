@@ -1,0 +1,138 @@
+{
+  "about": "Un producto que no hay, uno reemplazado, el que lo reemplaza, y uno por peso",
+  "notice": {
+    "accepted_for": "2022-02-07T16:03:06Z",
+    "promised_for": "2024-09-30T10:40:36.947Z",
+    "comment": "My first order",
+    "external_order_id": "order-78107",
+    "isPreorder": false,
+    "order_code": "wxfr-2440-rtbs",
+    "order_id": "9d4a63b5-3e07-4440-96af-aa04797da3a0",
+    "order_type": "DELIVERY",
+    "cancellation": {
+      "cancelled_by": "CUSTOMER",
+      "post_picked_up": false,
+      "reason": "ITEM_UNAVAILABLE"
+    },
+    "client": {
+      "chain_id": "79d3a074-0f4c-44ac-892c-787fdfb04ba1",
+      "country_code": "ar",
+      "external_partner_config_id": "a5v3eh5",
+      "id": "5ae6a211-ba40-4c38-9fa2-74a1abec229c",
+      "name": "POS Test Vendor",
+      "store_id": "nbet"
+    },
+    "customer": {
+      "_id": "phflgdea",
+      "delivery_address": {},
+      "first_name": "***",
+      "last_name": "***",
+      "national_id": "***",
+      "phone_number": "***",
+      "tax_id": ""
+    },
+    "items": [
+      {
+        "_id": "item-1",
+        "sku": "sku-1",
+        "name": "Producto 1",
+        "pricing": {
+          "quantity": 1,
+          "unit_price": 184.1,
+          "total_price": 184.1
+        },
+        "status": "NOT_FOUND"
+      },
+      {
+        "_id": "item-2",
+        "sku": "sku-2",
+        "name": "Producto 2",
+        "pricing": {
+          "quantity": 1,
+          "unit_price": 184.1,
+          "total_price": 184.1
+        },
+        "status": "REPLACED"
+      },
+      {
+        "_id": "item-3",
+        "sku": "sku-3",
+        "name": "Producto 3",
+        "pricing": {
+          "quantity": 1,
+          "unit_price": 184.1,
+          "total_price": 184.1
+        },
+        "status": "IN_CART",
+        "instructions": "Maduros",
+        "original_pricing": {
+          "quantity": 2,
+          "unit_price": 184.1,
+          "total_price": 368.2
+        }
+      },
+      {
+        "_id": "item-4",
+        "sku": "sku-4",
+        "name": "Producto 4",
+        "pricing": {
+          "quantity": 0.5,
+          "unit_price": 100,
+          "total_price": 50.0
+        },
+        "status": "ADDITION"
+      }
+    ],
+    "payment": {
+      "additional_fees": {},
+      "collect_at_pickup": 20,
+      "container_charge": 1,
+      "delivery_fee": 1,
+      "difference_to_minimum": 0,
+      "discount": -1,
+      "discounts": [],
+      "order_total": 41.75,
+      "service_fee": 0,
+      "sub_total": 39.75,
+      "total_taxes": 1,
+      "type": "PAID"
+    },
+    "status": "RECEIVED",
+    "sys": {
+      "created_at": "2024-09-30T10:00:36.947Z",
+      "created_by": "User 1",
+      "update_status": "",
+      "updated_at": "2024-09-30T10:09:00.000Z",
+      "updated_by": "User 1",
+      "webhook_status": ""
+    },
+    "transport_type": "LOGISTICS_DELIVERY",
+    "promotion_status": "AVAILABLE"
+  },
+  "expected": {
+    "event_id": "pedidosya:9d4a63b5-3e07-4440-96af-aa04797da3a0:RECEIVED:2024-09-30T10:09:00.000Z",
+    "items": [
+      {
+        "external_item_id": "item-3",
+        "quantity": 1,
+        "unit_price": 184.1,
+        "options": {
+          "comentario": "Maduros"
+        },
+        "channel_item": {
+          "pricing": {
+            "quantity": 2
+          }
+        }
+      },
+      {
+        "external_item_id": "item-4",
+        "quantity": 1,
+        "unit_price": 50,
+        "options": {
+          "cantidad": "0.5"
+        }
+      }
+    ]
+  }
+}

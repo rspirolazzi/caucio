@@ -14,6 +14,7 @@ import sys
 import uuid
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -21,6 +22,7 @@ from admin_api.db import models  # noqa: E402,F401
 from admin_api.db.base import Base  # noqa: E402
 from admin_api.db.session import get_engine, get_sessionmaker  # noqa: E402
 from admin_api.domain.operators import OperatorRole  # noqa: E402
+from tests.channel_fakes import FakeChannels  # noqa: E402
 from tests.operator_helpers import create_account  # noqa: E402
 
 
@@ -49,6 +51,7 @@ def _run_tasks_here() -> None:
     from admin_api.integrations.factory import build_integration_stack
     from admin_api.integrations.protocols import IntegrationError
     from admin_api.services.channels import runner as channel_runner
+    from admin_api.services.connections.credentials import get_connection
     from admin_api.services.licensing import runner
     from admin_api.services.licensing.resources import source_configs
     from admin_api.services.provisioning import orchestrator
@@ -102,9 +105,14 @@ def _run_tasks_here() -> None:
                         raise IntegrationError("CONVOY_UNAVAILABLE", "internal text")
 
             await action(session, tenant=tenant, channel=channel, begin=begin_or_fail, **options)
+            connection = await get_connection(session, tenant.id, channel)
+            if "vencido" in tenant.slug and connection and connection.environment == "production":
+                # What was accepted to connect stops working.
+                channels.rejected.add("expires")
 
         return run
 
+    channels = FakeChannels().install(SimpleNamespace(setattr=setattr))
     channel_runner._ACTIONS.update(
         {name: change_as_named(action) for name, action in channel_runner._ACTIONS.items()}
     )
@@ -137,6 +145,9 @@ def _run_tasks_here() -> None:
         results = ["Success"] * 53 + ["Failure", "Discarded", "Retry"]
         for config in configs:
             channel = config.channel.value
+            for name in state.containers:
+                if tenant.slug in name:
+                    state.open_channel_orders[(name, channel)] = 2
             for number, status in enumerate(results):
                 # The last one is of three days ago.
                 at = (now - timedelta(days=3 if status == "Success" and not number else 0,

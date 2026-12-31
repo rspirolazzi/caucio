@@ -5,6 +5,7 @@ import type { components } from "../src/lib/api/schema";
 import type { Merchant, Order, Person } from "./server";
 
 type Notice = components["schemas"]["Notice"];
+type ChannelAction = NonNullable<Order["channel_action"]>;
 
 export { expect };
 
@@ -35,7 +36,14 @@ export function order(changes: Partial<Order> = {}): Order {
     currency: "ARS",
     created_at,
     needs_review: false,
-    items: [{ title: "Pizza muzzarella", quantity: 2, unit_price: "7750.00", options: { sin: ["cebolla"] } }],
+    respond_by: null,
+    scheduled_for: null,
+    can_answer: false,
+    channel_action: null,
+    channel_options: null,
+    channel_history: [],
+    fulfilment: null,
+    items: [{ id: null, title: "Pizza muzzarella", quantity: 2, unit_price: "7750.00", options: { sin: ["cebolla"] } }],
     customer: {
       id: null, name: "Ana Pérez", email: "ana@example.com", phone: "+5491155550000",
       address: { line1: "Calle Falsa 123", city: "Rosario" },
@@ -47,6 +55,45 @@ export function order(changes: Partial<Order> = {}): Order {
     next_states: [],
     history: [{ from: null, to: status, author: null, source: "rappi", occurred_at: created_at }],
     ...changes,
+  };
+}
+
+const reasons = (codes: Record<string, boolean>) => ({
+  reasons: Object.entries(codes).map(([code, needs_items]) => ({ code, needs_items })),
+});
+
+/** A new order of a real Rappi, that waits for an answer. */
+export function connected(changes: Partial<Order> = {}): Order {
+  return order({
+    respond_by: new Date(Date.now() + 4 * 60_000).toISOString(),
+    can_answer: true,
+    items: [
+      { id: "p1", title: "Pizza muzzarella", quantity: 2, unit_price: "7000.00", options: null },
+      { id: "p2", title: "Fainá", quantity: 1, unit_price: "1500.00", options: null },
+    ],
+    channel_options: {
+      accept: { minutes: { suggested: 20, min: 10, max: 40 } },
+      reject: reasons({ OTHER: false, ITEM_OUT_OF_STOCK: true, ORDER_TOTAL_INCORRECT: false }),
+      cancel: null,
+    },
+    ...changes,
+  });
+}
+
+export function pedidosya(changes: Partial<Order> = {}): Order {
+  return connected({
+    channel: "pedidosya",
+    respond_by: null,
+    channel_options: { accept: { minutes: null }, reject: reasons({ ITEM_UNAVAILABLE: false, CLOSED: false }), cancel: null },
+    ...changes,
+  });
+}
+
+export function channelAction(changes: Partial<ChannelAction> = {}): ChannelAction {
+  return {
+    id: randomUUID(), kind: "accept", status: "sending", notified: false, minutes: 20, reason: null,
+    author: "otra@comercio.test", error_code: null, created_at: new Date().toISOString(),
+    finished_at: null, can_retry: false, ...changes,
   };
 }
 

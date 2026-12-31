@@ -22,6 +22,10 @@ import {
 const SIGNS = {
   "order.created": { sign: "dot", color: colors.created },
   "order.cancelled": { sign: "cross", color: colors.failed },
+  "order.expiring": { sign: "alert", color: colors.preparation },
+  "order.modified": { sign: "alert", color: colors.preparation },
+  "channel.action_failed": { sign: "alert", color: colors.failed },
+  "channel.credentials_rejected": { sign: "alert", color: colors.failed },
   "ingestion.failed": { sign: "alert", color: colors.failed },
 } as const;
 

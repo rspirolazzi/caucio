@@ -29,6 +29,9 @@ export type Merchant = {
   /** The key of each change that was applied, and every one that was received. */
   applied: string[];
   received: Schemas["TransitionRequest"][];
+  /** What the persons decided with the channel, and how the channel answers. `hold` never does. */
+  decisions: Schemas["ChannelDecision"][];
+  channelAnswer: "hold" | "confirm" | "not_needed" | "fail" | "refuse";
   /** Of each person, from the newest to the oldest. */
   notices: Record<string, Schemas["Notice"][]>;
   preferences: Record<string, Schemas["Preferences"]>;
@@ -82,12 +85,86 @@ function closeSessions(merchant: Merchant, me: Person, except?: string) {
 }
 
 const summaryOf = ({
-  id, reference, channel, status, customer_name, total, currency, created_at, needs_review,
+  id, reference, channel, status, customer_name, total, currency, created_at, needs_review, respond_by,
+  scheduled_for, can_answer, channel_action,
 }: Order): Schemas["OrderSummary"] => ({
-  id, reference, channel, status, customer_name, total, currency, created_at, needs_review,
+  id, reference, channel, status, customer_name, total, currency, created_at, needs_review, respond_by,
+  scheduled_for, can_answer, channel_action,
 });
 
-function listOrders({ merchant, query, search }: Call): Answer {
+/** What the person sees of it. Who can only read decides nothing. */
+function viewOf(order: Order, me: Person): Order {
+  if (me.role !== "read") return { ...order, next_states: nextStates(order, me) };
+  const channel_action = order.channel_action && { ...order.channel_action, can_retry: false };
+  return { ...order, next_states: [], can_answer: false, channel_options: null, channel_action };
+}
+
+const NOTHING = { accept: null, reject: null, cancel: null };
+/** So that a person can see that it is on its way. */
+const ANSWER_MS = 1200;
+
+/** The channel answers what was sent some time ago. */
+function answerOrders({ orders, channelAnswer }: Merchant) {
+  for (const order of orders) {
+    const action = order.channel_action;
+    if (action?.status !== "sending" || channelAnswer === "hold") continue;
+    if (Date.now() - Date.parse(action.created_at) < ANSWER_MS) continue;
+    const ended = { ...action, finished_at: new Date().toISOString() };
+    if (channelAnswer === "fail") {
+      order.channel_action = { ...ended, status: "failed", error_code: "CHANNEL_UNAVAILABLE", can_retry: true };
+      continue;
+    }
+    const refused = channelAnswer === "refuse";
+    order.channel_action = refused
+      ? { ...ended, status: "refused", error_code: "CHANNEL_ORDER_CHANGED" }
+      : { ...ended, status: "confirmed", notified: channelAnswer === "confirm" };
+    // The order had already changed, or the channel does not let it.
+    if (action.kind === "ready" || (refused && action.kind === "cancel")) continue;
+    if (action.kind === "cancel" || action.kind === "reject") {
+      order.history.push({
+        from: order.status, to: { code: "CANCELLED", label: "Cancelado" }, author: action.author,
+        source: "panel", occurred_at: ended.finished_at,
+      });
+    }
+    order.status = refused || action.kind !== "accept"
+      ? { code: "CANCELLED", label: "Cancelado" }
+      : { code: "IN_PREPARATION", label: "En preparación" };
+    order.respond_by = null;
+  }
+}
+
+function decide({ merchant, me, params, body }: Call): Answer {
+  const order = merchant.orders.find(({ id }) => id === params.order_id);
+  if (!order) return fail(404, "ORDER_NOT_FOUND");
+  const { kind, idempotency_key, minutes = null, reason = null } = body as Schemas["ChannelDecision"];
+  if (!merchant.applied.includes(idempotency_key)) {
+    if (kind === "cancel" ? !order.channel_options?.cancel : !order.can_answer) {
+      return fail(409, "CHANNEL_ACTION_PENDING");
+    }
+    if (order.respond_by && Date.parse(order.respond_by) <= Date.now()) return fail(410, "ORDER_EXPIRED");
+    merchant.applied.push(idempotency_key);
+    merchant.decisions.push(body);
+    order.can_answer = false;
+    order.channel_options = NOTHING;
+    order.channel_action = {
+      id: randomUUID(), kind, status: "sending", notified: false, minutes, reason, author: me.email,
+      error_code: null, created_at: new Date().toISOString(), finished_at: null, can_retry: false,
+    };
+  }
+  return { status: 202, body: viewOf(order, me) };
+}
+
+function retryDecision({ merchant, me, params }: Call): Answer {
+  const order = merchant.orders.find(({ id }) => id === params.order_id);
+  const action = order?.channel_action;
+  if (!order || action?.id !== params.action_id) return fail(404, "CHANNEL_ACTION_NOT_FOUND");
+  if (!action?.can_retry) return fail(409, "CHANNEL_ACTION_NOT_ALLOWED");
+  const created_at = new Date().toISOString();
+  order.channel_action = { ...action, status: "sending", can_retry: false, error_code: null, created_at };
+  return { status: 202, body: viewOf(order, me) };
+}
+
+function listOrders({ merchant, me, query, search }: Call): Answer {
   if (merchant.broken) return fail(500, "INTERNAL_ERROR");
   const [states, channels] = [query.getAll("status"), query.getAll("channel")];
   const [from, to, cursor] = [query.get("from"), query.get("to"), query.get("cursor")];
@@ -105,7 +182,7 @@ function listOrders({ merchant, query, search }: Call): Answer {
   const items = found.slice(0, limit);
   const last = items.at(-1);
   const page: Schemas["OrderPage"] = {
-    items: items.map(summaryOf),
+    items: items.map((order) => summaryOf(viewOf(order, me))),
     next_cursor: last && found.length > items.length ? place(last) : null,
   };
   return ok(page);
@@ -185,9 +262,15 @@ function saveFlow(call: Call): Answer {
 }
 
 function nextStates(order: Order, me: Person): Order["next_states"] {
+  // A real channel decides how to leave the first one, and what is cancelled.
+  const connected = order.channel_options !== null;
+  const { kind, status } = order.channel_action ?? {};
+  const deciding = status === "sending" && kind !== "ready";
+  if (connected && (deciding || order.status.code === "CREATED")) return [];
   const next = FLOW[FLOW.findIndex(({ code }) => code === order.status.code) + 1];
   const open = FLOW.some(({ code }) => code === order.status.code) && next;
-  return open && me.role !== "read" ? [next, ...CLOSURES] : [];
+  if (!open || me.role === "read") return [];
+  return [next, ...CLOSURES.filter(({ code }) => !connected || code !== "CANCELLED")];
 }
 
 function changeOrder({ merchant, me, params, body }: Call): Answer {
@@ -203,6 +286,12 @@ function changeOrder({ merchant, me, params, body }: Call): Answer {
     const occurred_at = new Date().toISOString();
     order.history.push({ from: order.status, to, author: me.email, source: "panel", occurred_at });
     order.status = to;
+    if (order.channel_options && to.code === "READY") {
+      order.channel_action = {
+        id: randomUUID(), kind: "ready", status: "sending", notified: false, minutes: null, reason: null,
+        author: me.email, error_code: null, created_at: occurred_at, finished_at: null, can_retry: false,
+      };
+    }
   }
   const cut = merchant.cutAnswers > 0;
   if (cut) merchant.cutAnswers -= 1;
@@ -364,9 +453,11 @@ const OPERATIONS: Record<string, Operation> = {
     run: ({ merchant, me, params }) => {
       const order = merchant.orders.find(({ id }) => id === params.order_id);
       if (!order) return fail(404, "ORDER_NOT_FOUND");
-      return ok({ ...order, next_states: nextStates(order, me) });
+      return ok(viewOf(order, me));
     },
   },
+  "POST /orders/{order_id}/channel-actions": { role: "write", run: decide },
+  "POST /orders/{order_id}/channel-actions/{action_id}/retry": { role: "write", run: retryDecision },
   "POST /orders/{order_id}/transitions": { role: "write", run: changeOrder },
   "GET /notices": { role: "write", run: listNotices },
   "POST /notices/read": { role: "write", run: readNotices },
@@ -518,6 +609,7 @@ async function answerApi(request: IncomingMessage, url: URL): Promise<Answer> {
   const found = findOperation(method, address);
   if (!found) return fail(404, "NOT_FOUND");
   const { operation, params } = found;
+  answerOrders(merchant);
   if (operation.role !== "any") {
     if (me.must_change_password) return fail(403, "PASSWORD_CHANGE_REQUIRED");
     if (ROLES.indexOf(me.role) < ROLES.indexOf(operation.role)) return fail(403, "FORBIDDEN");
@@ -542,6 +634,8 @@ async function answerTest(request: IncomingMessage, slug: string | undefined): P
     cutAnswers: 0,
     applied: [],
     received: [],
+    decisions: [],
+    channelAnswer: "hold",
     notices: {},
     preferences: {},
     revoked: {},

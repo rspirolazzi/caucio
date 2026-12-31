@@ -5,7 +5,7 @@ from typing import Literal
 from urllib.parse import urlsplit
 
 from cryptography.fernet import Fernet
-from pydantic import SecretStr, model_validator
+from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -98,6 +98,17 @@ class Settings(BaseSettings):
     user_panel_base_url: str = ""
     user_panel_internal_url: str = "http://user-panel:8080"
 
+    # URL of the channel gateway as seen from Traefik and from the tenant containers.
+    channel_gateway_url: str = "http://channel-gateway:8000"
+    # They replace the test environment of a channel with the simulator. Never in production.
+    channel_sandbox_rappi_url: str = ""
+    channel_sandbox_pedidosya_url: str = ""
+    # Its page. Only published while one of them has a value.
+    simulator_host: str = "simulator.localhost"
+    # Minutes that the channel waits for an answer to a new order. 0 when it documents no limit.
+    rappi_answer_minutes: int = Field(default=4, ge=0)
+    pedidosya_answer_minutes: int = Field(default=0, ge=0)
+
     platform_domain: str = "localhost"
     webhooks_host: str = ""
     traefik_dynamic_dir: str = ""
@@ -132,6 +143,15 @@ class Settings(BaseSettings):
         # Without a host the panel is not published, so there is no address to check.
         if self.user_panel_origin and not self.user_panel_origin.startswith("https://"):
             raise ValueError("USER_PANEL_BASE_URL must be https unless APP_ENV=local")
+        return self
+
+    @model_validator(mode="after")
+    def validate_channel_sandbox(self) -> Settings:
+        if self.app_env.lower() != "production":
+            return self
+        for name in ("channel_sandbox_rappi_url", "channel_sandbox_pedidosya_url"):
+            if getattr(self, name):
+                raise ValueError(f"{name.upper()} is not allowed with APP_ENV=production")
         return self
 
     @property

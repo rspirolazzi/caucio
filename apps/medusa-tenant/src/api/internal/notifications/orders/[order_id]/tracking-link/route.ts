@@ -1,14 +1,11 @@
 import type { MedusaRequest, MedusaResponse } from "@medusajs/framework/http"
-import { Pool } from "pg"
-import { buildDatabaseUrl } from "../../../../../../lib/db"
+import { pool } from "../../../../../../lib/pool"
 import { asPanelUser } from "../../../../../../lib/notification-routes"
 import {
   issueTrackingLink,
   requireTrackingConfig,
   revokeTrackingLink,
 } from "../../../../../../services/notifications/tracking-links"
-
-const pool = new Pool({ connectionString: buildDatabaseUrl() })
 
 export async function POST(req: MedusaRequest, res: MedusaResponse): Promise<void> {
   await asPanelUser(pool, req, res, ["admin", "write"], async () => {

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import uuid
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -71,6 +72,10 @@ class FakeState:
     )
     medusa_order_history: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
     medusa_ingestion_failures: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
+    # These by instance and channel.
+    channel_orders: dict[tuple[str, str], list[dict[str, Any]]] = field(default_factory=dict)
+    open_channel_orders: dict[tuple[str, str], int] = field(default_factory=dict)
+    rejected_credentials: list[tuple[str, str]] = field(default_factory=list)
     secrets: dict[str, tuple[str, int]] = field(default_factory=dict)
     traefik_routes: dict[str, dict[str, Any]] = field(default_factory=dict)
     tracking_routes: dict[str, str] = field(default_factory=dict)
@@ -327,6 +332,7 @@ class FakeN8n:
         channel: Channel,
         ctx: ProvisioningContext,
         *,
+        profile: Any,
         credential_ref: ExternalRef | None = None,
         parameters: dict[str, str] | None = None,
     ) -> ExternalRef:
@@ -343,7 +349,7 @@ class FakeN8n:
                 "webhook_path": f"webhooks/{ctx.slug}/{channel.value}",
                 "credential_id": credential_ref.external_id if credential_ref else None,
                 "template_version": "fake-v1",
-                "mapping_version": (parameters or {}).get("mapping_version", "test-v1"),
+                "mapping_version": profile.mapping_version,
             },
         )
 
@@ -649,6 +655,33 @@ class FakeMedusa:
         if tenant_id is None:
             raise IntegrationError("MEDUSA_UNAVAILABLE", "Medusa is unreachable", transient=True)
         self.state.medusa_ingestion_failures.setdefault(tenant_id, []).append(payload)
+
+    async def report_credentials_rejected(
+        self, instance_ref: ExternalRef, channel: str, *, internal_token: str | None = None
+    ) -> None:
+        await _maybe_fail(self.state, self.failure_step, "medusa_credentials_rejected")
+        self.state.rejected_credentials.append((instance_ref.external_id, channel))
+
+    async def count_open_channel_orders(
+        self, instance_ref: ExternalRef, channel: str, *, internal_token: str | None = None
+    ) -> int:
+        await _maybe_fail(self.state, self.failure_step, "medusa_open_orders")
+        return self.state.open_channel_orders.get((instance_ref.external_id, channel), 0)
+
+    async def compare_channel_orders(
+        self,
+        instance_ref: ExternalRef,
+        channel: str,
+        order_ids: list[str],
+        *,
+        internal_token: str | None = None,
+    ) -> dict[str, Any]:
+        await _maybe_fail(self.state, self.failure_step, "medusa_compare_orders")
+        orders = self.state.channel_orders.get((instance_ref.external_id, channel), [])
+        return {
+            "known": [order for order in orders if order["order_id"] in order_ids],
+            "quiet": [order for order in orders if order.get("quiet_seconds")],
+        }
 
     async def list_order_alerts(
         self,
@@ -1073,6 +1106,16 @@ class FakeTraefik:
             "channel": channel,
             "source_url": source_url,
             "public_path": f"/webhooks/{tenant_slug}/{channel}",
+        }
+
+    async def upsert_gateway_route(
+        self, *, tenant_slug: str, channel: str, events: Iterable[str], route_name: str
+    ) -> None:
+        await _maybe_fail(self.state, self.failure_step, "traefik_route")
+        self.state.traefik_routes[route_name] = {
+            "tenant_slug": tenant_slug,
+            "channel": channel,
+            "events": list(events),
         }
 
     async def delete_route(self, route_name: str) -> None:

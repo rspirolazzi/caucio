@@ -117,3 +117,31 @@ async def test_without_a_tracking_host_nothing_is_published(tmp_path) -> None:
     await writer.upsert_tracking_page_route()
     await writer.upsert_tracking_route(tenant_slug="demo", upstream_url="http://x")
     assert list(tmp_path.iterdir()) == []
+
+
+async def test_the_gateway_only_publishes_the_notices(tmp_path) -> None:
+    writer = TraefikRouteWriter(
+        dynamic_dir=str(tmp_path),
+        webhooks_host="webhooks.localhost",
+        convoy_internal_url="http://convoy:5005",
+        channel_gateway_url="http://channel-gateway:8000/",
+    )
+    await writer.upsert_gateway_route(
+        tenant_slug="uno", channel="rappi", events=["new-order", "ping"], route_name="webhook-uno-rappi"
+    )
+    document = yaml.safe_load((tmp_path / "webhook-uno-rappi.yaml").read_text(encoding="utf-8"))
+    assert document["http"] == {
+        "routers": {
+            "webhook-uno-rappi": {
+                "rule": "Host(`webhooks.localhost`) && (Path(`/webhooks/uno/rappi/new-order`)"
+                " || Path(`/webhooks/uno/rappi/ping`))",
+                "entryPoints": ["web"],
+                "service": "channel-gateway",
+            }
+        },
+        "services": {
+            "channel-gateway": {
+                "loadBalancer": {"servers": [{"url": "http://channel-gateway:8000"}]}
+            }
+        },
+    }

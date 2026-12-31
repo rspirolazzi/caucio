@@ -1,7 +1,6 @@
 import type { MedusaRequest, MedusaResponse } from "@medusajs/framework/http"
-import { Pool } from "pg"
 import { authorizeInternal } from "../../../lib/internal-auth"
-import { buildDatabaseUrl } from "../../../lib/db"
+import { pool } from "../../../lib/pool"
 import {
   createCatalogVersion,
   getCatalog,
@@ -10,8 +9,6 @@ import {
   OrderStateCatalogError,
   type CreateCatalogVersionRequest,
 } from "../../../services/order-state-types"
-
-const pool = new Pool({ connectionString: buildDatabaseUrl() })
 
 function fail(res: MedusaResponse, error: unknown): void {
   if (error instanceof OrderStateCatalogError) {

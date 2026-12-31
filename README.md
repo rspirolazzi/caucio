@@ -17,6 +17,7 @@ comercio sigue sus pedidos, cambia su estado y administra su equipo, sus avisos 
 - [`apps/admin-panel`](apps/admin-panel/README.md): interfaz Next.js del Panel Admin.
 - [`apps/user-panel`](apps/user-panel/README.md): aplicación Expo del Panel Usuario, para web y Android.
 - `apps/tracking-page`: página pública donde el consumidor sigue su pedido y elige sus avisos.
+- [`apps/channel-simulator`](apps/channel-simulator/README.md): hace de Rappi y PedidosYa en pruebas y demos.
 - [`automation/novu`](automation/novu): bootstrap de workflows y prueba previa de Novu.
 - [`infra/compose`](infra/compose/docker-compose.yml): PostgreSQL de plataforma y de tenants, Redis,
   API y dos workers; el perfil `integrations` agrega Convoy, n8n, Novu, Keygate, Traefik, los dos paneles, la página de seguimiento y sus bases. `admin-worker` es el
