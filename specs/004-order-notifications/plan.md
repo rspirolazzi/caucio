@@ -28,7 +28,7 @@ acotada de su tenant. Las decisiones están en [research.md](research.md), el mo
 de seguimiento).
 
 **Dependencias principales**: las existentes (FastAPI, SQLAlchemy 2, httpx, Celery, Medusa 2.x,
-`pg`). Se agregan Novu Community 3.22.0 como servicio y, solo en la página, Vite y `@novu/js`. Novu se
+`pg`). Se agregan Novu Community 3.23.0 como servicio y, solo en la página, Vite y `@novu/js`. Novu se
 consume por API HTTP con el `HttpAdapter` existente, sin SDK de servidor.
 
 **Almacenamiento**: PostgreSQL del tenant para eventos, envíos, consumidores, preferencias, enlaces y
@@ -156,7 +156,7 @@ estática y global, según el principio II.
 
 ## Riesgos que se validan primero
 
-La implementación debe empezar con un smoke contra Novu Community 3.22.0, porque la documentación
+La implementación debe empezar con un smoke contra Novu Community, porque la documentación
 consultada no confirma todo para esa edición:
 
 1. Contexts, disponibles o no en la edición Community.

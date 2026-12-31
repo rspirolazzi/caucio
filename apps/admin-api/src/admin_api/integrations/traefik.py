@@ -23,6 +23,8 @@ class TraefikRouteWriter:
         convoy_internal_url: str,
         tracking_host: str = "",
         tracking_page_url: str = "",
+        inbox_api_url: str = "",
+        inbox_ws_url: str = "",
         user_panel_host: str = "",
         channel_gateway_url: str = "",
     ) -> None:
@@ -31,6 +33,8 @@ class TraefikRouteWriter:
         self.convoy_internal_url = convoy_internal_url.rstrip("/")
         self.tracking_host = tracking_host
         self.tracking_page_url = tracking_page_url.rstrip("/")
+        self.inbox_api_url = inbox_api_url.rstrip("/")
+        self.inbox_ws_url = inbox_ws_url.rstrip("/")
         self.user_panel_host = user_panel_host
         self.channel_gateway_url = channel_gateway_url.rstrip("/")
 
@@ -184,11 +188,15 @@ class TraefikRouteWriter:
         self._path(route_name).unlink(missing_ok=True)
 
     async def upsert_tracking_page_route(self) -> None:
-        """Publish the page, which is the same for every tenant."""
+        """Publish the page and the inbox of Novu, which are the same for every tenant."""
         if not self.tracking_host:
             return
-        # Without its own route, the API of a tenant must not be answered by the page.
-        rule = f"Host(`{self.tracking_host}`) && !PathPrefix(`/api/`)"
+        await self._upsert_inbox_route()
+        # Without their own route, the APIs must not be answered by the page.
+        rule = (
+            f"Host(`{self.tracking_host}`)"
+            " && !PathPrefix(`/api/`) && !PathPrefix(`/novu/`)"
+        )
         self._write(
             "tracking-page",
             {
@@ -209,6 +217,49 @@ class TraefikRouteWriter:
             },
         )
 
+    async def _upsert_inbox_route(self) -> None:
+        """Publish only what the page uses of Novu. The tokens decide what each one can read."""
+        if not self.inbox_api_url or not self.inbox_ws_url:
+            await self.delete_route("tracking-inbox")
+            return
+        # Path, method, service and requests per minute of each client address.
+        operations = {
+            "session": ("/v1/inbox/session", "POST", "api", 20),
+            "list": ("/v1/inbox/notifications", "GET", "api", 60),
+            "socket": ("/socket.io/", "GET", "ws", 30),
+        }
+        routers: dict[str, Any] = {}
+        middlewares: dict[str, Any] = {
+            "tracking-inbox-strip": {"stripPrefix": {"prefixes": ["/novu"]}}
+        }
+        for part, (path, method, service, limit) in operations.items():
+            name = f"tracking-inbox-{part}"
+            routers[name] = {
+                "rule": (
+                    f"Host(`{self.tracking_host}`)"
+                    f" && Path(`/novu{path}`) && Method(`{method}`)"
+                ),
+                "entryPoints": ["web"],
+                "middlewares": [f"limit-{name}", "tracking-inbox-strip"],
+                "service": f"tracking-inbox-{service}",
+            }
+            middlewares[f"limit-{name}"] = {
+                "rateLimit": {"average": limit, "period": "1m", "burst": limit // 2}
+            }
+        self._write(
+            "tracking-inbox",
+            {
+                "http": {
+                    "routers": routers,
+                    "middlewares": middlewares,
+                    "services": {
+                        f"tracking-inbox-{name}": {"loadBalancer": {"servers": [{"url": url}]}}
+                        for name, url in (("api", self.inbox_api_url), ("ws", self.inbox_ws_url))
+                    },
+                }
+            },
+        )
+
     async def upsert_tracking_route(self, *, tenant_slug: str, upstream_url: str) -> None:
         """Publish only the public tracking operations of the tenant's Medusa."""
         if not self.tracking_host:
@@ -218,6 +269,7 @@ class TraefikRouteWriter:
         operations = {
             name: ("", "GET", 60),
             f"{name}-preferences": ("/preferences", "PUT", 20),
+            f"{name}-inbox": ("/inbox-session", "POST", 20),
             f"{name}-telegram": ("/telegram-link", "POST", 6),
         }
         routers: dict[str, Any] = {}
@@ -335,6 +387,8 @@ def build_route_writer(settings: Settings) -> TraefikRouteWriter:
         convoy_internal_url=settings.convoy_internal_url,
         tracking_host=settings.tracking_host,
         tracking_page_url=settings.tracking_page_internal_url,
+        inbox_api_url=settings.novu_base_url if settings.inbox_enabled else "",
+        inbox_ws_url=settings.novu_ws_internal_url if settings.inbox_enabled else "",
         user_panel_host=settings.user_panel_host,
         channel_gateway_url=settings.channel_gateway_url,
     )

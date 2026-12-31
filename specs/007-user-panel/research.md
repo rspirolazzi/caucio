@@ -68,7 +68,7 @@ validan primero" del plan.
 - El aviso de una cancelación queda leído para quien la hizo.
 - **Constitución 3.6**: pide avisos "in-app vía Expo y/o email", y Novu como infraestructura de notificaciones. Los
   avisos se ven en Expo y Novu sigue enviando todo lo que sale de la plataforma. **No hace falta enmendarla.** Sí se
-  ajusta SPEC-004: la bandeja del comerciante ya no espera a Novu 3.22.0; la del comprador, sí.
+  ajusta SPEC-004: la bandeja del comerciante no usa Novu; la del comprador, sí.
 
 ## D7. Los eventos del canal no deben perderse cuando el comercio cambia el estado
 

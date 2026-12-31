@@ -4,6 +4,7 @@ import { startApp } from "../src/app"
 
 const STATUS = { label: "En camino", occurred_at: "2026-12-24T15:30:00.000Z" }
 const EMAIL = { channel: "email", needs_linking: false } as const
+const IN_APP = { channel: "in_app", needs_linking: false } as const
 const SMS = { channel: "sms", needs_linking: false } as const
 const TELEGRAM = { channel: "telegram", needs_linking: true } as const
 
@@ -136,8 +137,14 @@ describe("preferences", () => {
     expect(option("Cancelación", "SMS (no disponible por ahora)").checked).toBe(true)
   })
 
-  it("does not offer the inbox, which the page does not have yet", async () => {
-    await open({ channels: [{ channel: "in_app", needs_linking: false }] })
+  it("offers this page and explains the automatic mode", async () => {
+    await open({ channels: [IN_APP, EMAIL] })
+    expect(option("Cancelación", "Esta página").checked).toBe(false)
+    expect(root.querySelector(".preferences")?.textContent).toContain("si no, por email")
+  })
+
+  it("explains that there are no channels", async () => {
+    await open({ channels: [] })
     expect(root.querySelector("fieldset")).toBeNull()
     expect(root.querySelector(".preferences")?.textContent).toContain("todavía no tiene canales")
   })

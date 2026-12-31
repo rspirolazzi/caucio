@@ -1164,6 +1164,12 @@ class FakeNovu:
     async def is_online(self, subscriber_id: str) -> bool:
         return subscriber_id in self.state.novu_online
 
+    async def create_inbox_token(
+        self, *, subscriber_id: str, tenant_id: str, expires_in: int
+    ) -> str:
+        await _maybe_fail(self.state, self.failure_step, "novu_token")
+        return f"fake-token|{subscriber_id}|{tenant_id}|{expires_in}"
+
     async def list_integrations(self) -> list[dict[str, Any]]:
         return list(self.state.novu_integrations.values())
 

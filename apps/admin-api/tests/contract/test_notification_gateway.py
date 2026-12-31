@@ -7,7 +7,8 @@ import pytest
 import yaml
 from jsonschema import Draft202012Validator
 
-from admin_api.api.deps import get_novu
+from admin_api.api.deps import get_inbox_sessions, get_novu
+from admin_api.core.config import get_settings
 from admin_api.core.logging import redact_sensitive
 from admin_api.core.metrics import REGISTRY
 from admin_api.domain.notifications import NotificationTenant
@@ -30,10 +31,27 @@ def assert_schema(name: str, payload: dict) -> None:
     ).validate(payload)
 
 
+class OpenInboxes:
+    def __init__(self) -> None:
+        self.seconds: dict[str, int] = {}
+
+    async def remember(self, subscriber_id: str, seconds: int) -> None:
+        self.seconds[subscriber_id] = seconds
+
+    async def is_open(self, subscriber_id: str) -> bool:
+        return subscriber_id in self.seconds
+
+
 @pytest.fixture
-async def gateway(client, session_factory, fake_stack):
+def inboxes():
+    return OpenInboxes()
+
+
+@pytest.fixture
+async def gateway(client, session_factory, fake_stack, inboxes):
     """Two registered tenants: 'a' and 'b'. The token is token-<name>."""
     app.dependency_overrides[get_novu] = lambda: fake_stack.novu
+    app.dependency_overrides[get_inbox_sessions] = lambda: inboxes
     ids = {}
     async with session_factory() as session:
         for name in ("a", "b"):
@@ -217,13 +235,14 @@ async def test_suspension_and_events_before_reactivation(
 
 
 @pytest.mark.parametrize(("transient", "status"), [(True, 503), (False, 502)])
-async def test_novu_errors(client, gateway, fake_stack, monkeypatch, transient, status) -> None:
+async def test_novu_errors(client, gateway, fake_stack, inboxes, monkeypatch, transient, status) -> None:
     async def fail(*_args, **_kwargs):
         raise IntegrationError("NOVU_X", "internal detail", transient=transient)
 
     monkeypatch.setattr(fake_stack.novu, "trigger", fail)
     monkeypatch.setattr(fake_stack.novu, "get_outcome", fail)
     monkeypatch.setattr(fake_stack.novu, "is_online", fail)
+    await inboxes.remember(f"{gateway['a']}:o:o-1", 300)
     sent = await client.post(f"{BASE}/deliveries", headers=headers(), json=delivery())
     result = await client.get(f"{BASE}/deliveries/{uuid.uuid4()}/attempts/1", headers=headers())
     presence = await client.get(f"{BASE}/orders/o-1/presence", headers=headers())
@@ -252,11 +271,83 @@ async def test_result_belongs_to_the_tenant(client, gateway, fake_stack) -> None
     assert response.json() == {"status": "failed_permanent", "reason": "CREDENTIALS_REJECTED"}
 
 
-async def test_presence_is_per_tenant(client, gateway, fake_stack) -> None:
+async def test_presence_is_per_tenant(client, gateway, fake_stack, inboxes) -> None:
     fake_stack.state.novu_online.add(f"{gateway['a']}:o:o-1")
+    await inboxes.remember(f"{gateway['a']}:o:o-1", 300)
     first = await client.get(f"{BASE}/orders/o-1/presence", headers=headers())
     second = await client.get(f"{BASE}/orders/o-1/presence", headers=headers("b"))
     assert (first.json(), second.json()) == ({"online": True}, {"online": False})
+
+
+async def test_nobody_is_online_without_a_valid_token(client, gateway, fake_stack) -> None:
+    """Novu says so of the pages that were open when its WebSocket service crashed."""
+    fake_stack.state.novu_online.add(f"{gateway['a']}:o:o-1")
+    response = await client.get(f"{BASE}/orders/o-1/presence", headers=headers())
+    assert response.json() == {"online": False}
+
+
+@pytest.fixture
+def inbox_settings():
+    settings = get_settings().model_copy(update={
+        "novu_subscriber_tokens_enabled": True, "novu_base_url": "http://novu-api:3000",
+        "novu_application_identifier": "app-1", "tracking_host": "track.example.com",
+        "tracking_base_url": "",
+    })
+    app.dependency_overrides[get_settings] = lambda: settings
+    yield settings
+    app.dependency_overrides.pop(get_settings, None)
+
+
+async def test_inbox_session_opens_only_that_order(
+    client, gateway, inboxes, inbox_settings
+) -> None:
+    body = {"kind": "order", "id": "o-1"}
+    for name in ("a", "b"):
+        response = await client.post(f"{BASE}/inbox-sessions", json=body, headers=headers(name))
+        assert response.status_code == 201, response.text
+        assert_schema("InboxSession", response.json())
+        tenant = gateway[name]
+        assert response.json() == {
+            "token": f"fake-token|{tenant}:o:o-1|{tenant}|300",
+            "application_identifier": "app-1",
+            "api_url": "https://track.example.com/novu",
+            "socket_url": "https://track.example.com/novu",
+        }
+        assert inboxes.seconds[f"{tenant}:o:o-1"] == 300
+    assert (await client.post(f"{BASE}/inbox-sessions", json=body)).status_code == 401
+    # A consumer reads the notifications of an order, never the ones of a person.
+    for kind in ("consumer", "merchant"):
+        other = await client.post(
+            f"{BASE}/inbox-sessions", json={"kind": kind, "id": "x"}, headers=headers()
+        )
+        assert other.status_code == 422
+
+
+async def test_inbox_session_of_a_suspended_tenant(
+    client, gateway, inbox_settings, session_factory
+) -> None:
+    async with session_factory() as session:
+        (await session.get(Tenant, gateway["a"])).status = TenantStatus.SUSPENDED
+        await session.commit()
+    response = await client.post(
+        f"{BASE}/inbox-sessions", json={"kind": "order", "id": "o"}, headers=headers()
+    )
+    assert (response.status_code, response.json()["code"]) == (409, "TENANT_SUSPENDED")
+
+
+@pytest.mark.parametrize("reason", ["disabled", "rejected"])
+async def test_inbox_session_without_novu(
+    client, gateway, inbox_settings, fake_stack, reason
+) -> None:
+    if reason == "disabled":
+        inbox_settings.novu_subscriber_tokens_enabled = False
+    else:
+        fake_stack.state.failures.add("novu_token")
+    response = await client.post(
+        f"{BASE}/inbox-sessions", json={"kind": "order", "id": "o"}, headers=headers()
+    )
+    assert (response.status_code, response.json()["code"]) == (503, "PROVIDER_UNAVAILABLE")
+    assert_schema("Error", response.json())
 
 
 async def test_telegram_link_belongs_to_the_tenant(client, gateway, fake_stack, monkeypatch) -> None:

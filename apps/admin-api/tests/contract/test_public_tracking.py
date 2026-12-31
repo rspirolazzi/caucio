@@ -136,3 +136,41 @@ emit(await get(token));""")
         assert status == 500
         assert_schema("Error", body)
         assert "order_status_history" not in json.dumps(body)
+
+
+async def test_the_inbox_session_is_for_the_order_of_the_link(postgres_container) -> None:
+    async with tenant_database(postgres_container) as (connection, url):
+        await add_order(connection, "one")
+        out = run(url, """
+const { POST } = await load("api/public/tracking/inbox-session/route.ts");
+const session = { token: "t", application_identifier: "a", api_url: "https://t/novu", socket_url: "https://t/novu" };
+const asked = []; let answer = [201, session];
+globalThis.fetch = async (url, init) => {
+  asked.push([url, init.headers["X-Notifications-Token"], JSON.parse(init.body)]);
+  return new Response(JSON.stringify(answer[1]), { status: answer[0] });
+};
+process.env.NOTIFICATIONS_GATEWAY_URL = "http://gateway";
+process.env.NOTIFICATIONS_GATEWAY_TOKEN = "secret-token";
+const open = async (token) => {
+  let status = 200, body = null;
+  const res = { status(c) { status = c; return res; }, json(b) { body = b; return res; }, setHeader() { return res; } };
+  // What the browser sends besides the link is ignored.
+  await POST({ headers: { "x-tracking-token": token }, body: { id: "two", kind: "merchant" }, query: {}, params: {} }, res);
+  return [status, body];
+};
+await move("one", "IN_TRANSIT");
+const token = await tokenOf("one", null);
+const out = { ok: await open(token), bad: await open("x") };
+answer = [503, { code: "PROVIDER_UNAVAILABLE", message: "m" }];
+out.down = await open(token);
+await pool.query("UPDATE notification_channel SET is_enabled = false WHERE channel = 'in_app'");
+out.off = await open(token);
+emit({ ...out, asked });""")
+        assert out["ok"][0] == 201 and out["ok"][1]["token"] == "t"
+        order = [["http://gateway/inbox-sessions", "secret-token", {"kind": "order", "id": "one"}]]
+        # Neither a bad link nor a disabled inbox reaches the gateway.
+        assert out["asked"] == order * 2
+        assert [out[name][0] for name in ("bad", "down", "off")] == [410, 503, 409]
+        for name in ("bad", "down", "off"):
+            assert_schema("Error", out[name][1])
+        assert "secret-token" not in json.dumps([out["ok"], out["down"]])

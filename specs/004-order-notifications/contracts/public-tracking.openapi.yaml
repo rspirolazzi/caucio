@@ -73,6 +73,11 @@ paths:
           content:
             application/json:
               schema: {$ref: "./gateway.openapi.yaml#/components/schemas/InboxSession"}
+        "409":
+          description: El comerciante desactivó la bandeja o su servicio está suspendido
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
         "410":
           description: Enlace no disponible
           content:

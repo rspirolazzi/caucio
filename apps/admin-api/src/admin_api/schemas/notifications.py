@@ -71,7 +71,8 @@ class OrderPresence(BaseModel):
 
 
 class InboxSessionRequest(_Strict):
-    kind: Literal["order", "merchant"]
+    # The inbox of the merchant does not use Novu.
+    kind: Literal["order"]
     id: LocalId
 
 

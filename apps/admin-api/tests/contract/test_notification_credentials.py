@@ -12,6 +12,7 @@ from tests.contract.test_notification_gateway import (  # noqa: F401
     delivery,
     gateway,
     headers,
+    inboxes,
 )
 
 SECRET = "s3cr3t-value"

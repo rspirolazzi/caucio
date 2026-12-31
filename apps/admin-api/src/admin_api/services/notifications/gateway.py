@@ -10,6 +10,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from admin_api.core.config import Settings
 from admin_api.core.errors import (
     AppError,
     ConflictError,
@@ -26,14 +27,18 @@ from admin_api.domain.notifications import (
     NotificationTenant,
 )
 from admin_api.domain.tenant import Tenant, TenantStatus
+from admin_api.integrations.inbox_sessions import InboxSessions
 from admin_api.integrations.novu import NovuTrigger
 from admin_api.integrations.protocols import IntegrationError
-from admin_api.schemas.notifications import DeliveryRequest, DeliveryResult
+from admin_api.schemas.notifications import DeliveryRequest, DeliveryResult, InboxSession
 
 logger = get_logger(__name__)
 
 PLATFORM_EMAIL = "platform-email"
 CHANNEL_TEST = "channel.test"
+# Once a link is revoked or a tenant is suspended, an open inbox lasts this long at most.
+# The client of Novu renews the token one minute before.
+INBOX_TOKEN_SECONDS = 300
 
 # Workflow and Novu channel name of each notification channel.
 _CHANNELS = {
@@ -331,6 +336,43 @@ async def get_delivery_result(
     return result
 
 
+async def create_inbox_session(
+    tenant: GatewayTenant,
+    order_id: str,
+    *,
+    novu: Any,
+    sessions: InboxSessions,
+    settings: Settings,
+) -> InboxSession:
+    """Let the browser of the consumer open the inbox of one order, and nothing else."""
+    tenant.ensure_can_send()
+    inbox_url = settings.inbox_public_url
+    if not inbox_url:
+        raise _unavailable()
+    subscriber = subscriber_id(tenant.tenant_id, "order", order_id)
+    try:
+        token = await novu.create_inbox_token(
+            subscriber_id=subscriber,
+            tenant_id=str(tenant.tenant_id),
+            expires_in=INBOX_TOKEN_SECONDS,
+        )
+    except IntegrationError as exc:
+        # A rejection is about the installation of Novu, never about the order.
+        logger.warning(
+            "notification_inbox_session_failed",
+            tenant_id=str(tenant.tenant_id),
+            error_code=exc.code,
+        )
+        raise _unavailable() from exc
+    await sessions.remember(subscriber, INBOX_TOKEN_SECONDS)
+    return InboxSession(
+        token=token,
+        application_identifier=settings.novu_application_identifier,
+        api_url=inbox_url,
+        socket_url=inbox_url,
+    )
+
+
 async def create_telegram_link(tenant: GatewayTenant, consumer_id: uuid.UUID, *, novu: Any) -> str:
     """Return the link that connects the consumer with the bot of the tenant."""
     tenant.ensure_can_send()
@@ -364,8 +406,13 @@ async def is_telegram_linked(tenant: GatewayTenant, consumer_id: uuid.UUID, *, n
         raise _unavailable() from exc
 
 
-async def is_order_online(tenant: GatewayTenant, order_id: str, *, novu: Any) -> bool:
+async def is_order_online(
+    tenant: GatewayTenant, order_id: str, *, novu: Any, sessions: InboxSessions
+) -> bool:
+    subscriber = subscriber_id(tenant.tenant_id, "order", order_id)
+    if not await sessions.is_open(subscriber):
+        return False
     try:
-        return bool(await novu.is_online(subscriber_id(tenant.tenant_id, "order", order_id)))
+        return bool(await novu.is_online(subscriber))
     except IntegrationError as exc:
         raise provider_error(IntegrationError(exc.code, str(exc), transient=True)) from exc

@@ -2,7 +2,7 @@
 
 Monorepo de la plataforma. La implementación actual cubre el **control plane de alta de tenants**
 (SPEC-001), la **ingesta de webhooks de pedidos** (SPEC-002), los **estados del pedido** (SPEC-003) y
-las **notificaciones** (SPEC-004), cuya bandeja en la aplicación espera Novu 3.22.0, y las **licencias y
+las **notificaciones** (SPEC-004) y las **licencias y
 suspensión** de comercios (SPEC-008). El **Panel Admin** (SPEC-005) permite a los operadores dar de alta
 comercios, consultarlos, suspenderlos, cambiarles el plan, y manejar sus canales y usuarios; también revisar la
 entrada de pedidos y la actividad. El **Panel Usuario** (SPEC-006) es la aplicación web y de Android con la que cada

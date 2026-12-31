@@ -9,8 +9,8 @@ Mailpit container on the platform network:
     apps/admin-api/.venv/Scripts/python automation/novu/smoke.py \
         --env-file apps/admin-api/.env
 
-All resources use the "smoke-" prefix and are deleted at the end. The online
-check needs a browser session and is described in docs/runbooks/notifications.md.
+All resources use the "smoke-" prefix and are deleted at the end. The connection
+of the inbox is checked by inbox-smoke.mjs.
 """
 
 from __future__ import annotations
@@ -32,8 +32,8 @@ TENANT_A, TENANT_B = "smoke-tenant-a", "smoke-tenant-b"
 
 
 class Smoke:
-    def __init__(self, api: httpx.Client, mail: httpx.Client) -> None:
-        self.api, self.mail = api, mail
+    def __init__(self, api: httpx.Client, mail: httpx.Client, application: str) -> None:
+        self.api, self.mail, self.application = api, mail, application
         self.run = uuid.uuid4().hex[:8]
         self.integrations: list[str] = []
         self.subscribers: list[str] = []
@@ -232,8 +232,50 @@ class Smoke:
         )
         self.check("telegram chat can be registered by API", endpoint.status_code < 300, endpoint.text[:300])
 
-        tokens = self.api.post(f"/v2/subscribers/{order}/tokens", json={})
-        print("[INFO] subscriber tokens:", tokens.status_code, tokens.text[:160] if tokens.status_code >= 300 else "available")
+        self.inbox(order)
+
+    def session(self, identifier: str, **body: Any) -> httpx.Response:
+        """As a browser: without the key of the environment."""
+        with httpx.Client(base_url=self.api.base_url, timeout=20.0) as browser:
+            return browser.post(
+                "/v1/inbox/session", json={"applicationIdentifier": identifier, **body}
+            )
+
+    def inbox(self, order: str) -> None:
+        """Only a signed token opens an inbox, and it opens that one."""
+        def token(subscriber: str, seconds: int = 900) -> str:
+            response = self.api.post(
+                f"/v2/subscribers/{subscriber}/tokens",
+                json={"context": {"tenant": TENANT_A}, "expiresIn": seconds},
+            )
+            self.check("subscriber token is issued", response.status_code == 201, response.status_code)
+            return str(response.json().get("data", {}).get("token", ""))
+
+        def bodies(subscriber: str) -> list[str] | int:
+            opened = self.session(self.application, subscriberToken=token(subscriber))
+            if opened.status_code != 201:
+                return opened.status_code
+            headers = {"Authorization": f"Bearer {opened.json()['data']['token']}"}
+            with httpx.Client(base_url=self.api.base_url, headers=headers, timeout=20.0) as browser:
+                return [n["body"] for n in browser.get("/v1/inbox/notifications").json()["data"]]
+
+        other = f"{TENANT_A}:o:{self.run}-other"
+        self.subscribers.append(other)
+        self.check("the token opens the inbox of its order", bodies(order) == ["smoke"], bodies(order))
+        self.check("another order does not see it", bodies(other) == [], bodies(other))
+        good = token(order)
+        head, payload, signature = good.split(".")
+        short = token(order, 1)
+        time.sleep(2)
+        attempts = {
+            "a plain subscriber id": {"subscriberId": order},
+            "a wrong hash": {"subscriberId": order, "subscriberHash": "0" * 64},
+            "an altered token": {"subscriberToken": f"{head}.{payload}.{signature[::-1]}"},
+            "an expired token": {"subscriberToken": short},
+        }
+        for name, body in attempts.items():
+            status = self.session(self.application, **body).status_code
+            self.check(f"{name} is refused", status in (400, 401, 403), status)
 
     def cleanup(self) -> None:
         for item in self.integrations:
@@ -255,7 +297,7 @@ def main() -> int:
         httpx.Client(base_url=str(env["NOVU_PUBLIC_API_URL"]), headers=headers, timeout=20.0) as api,
         httpx.Client(base_url=args.mailpit_url, timeout=10.0) as mail,
     ):
-        smoke = Smoke(api, mail)
+        smoke = Smoke(api, mail, str(env["NOVU_APPLICATION_IDENTIFIER"]))
         try:
             smoke.execute()
         except httpx.HTTPStatusError as exc:

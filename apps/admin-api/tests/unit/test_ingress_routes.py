@@ -97,6 +97,7 @@ async def test_tracking_publishes_its_operations_with_a_limit(tmp_path) -> None:
     assert published == {
         f"{base}`) && Method(`GET`)": "/public/tracking",
         f"{base}/preferences`) && Method(`PUT`)": "/public/tracking/preferences",
+        f"{base}/inbox-session`) && Method(`POST`)": "/public/tracking/inbox-session",
         f"{base}/telegram-link`) && Method(`POST`)": "/public/tracking/telegram-link",
     }
     await writer.delete_tracking_route("cliente-demo")
@@ -108,8 +109,32 @@ async def test_the_tracking_page_does_not_answer_for_the_api(tmp_path) -> None:
     await tracking_writer(tmp_path).upsert_tracking_page_route()
     document = yaml.safe_load((tmp_path / "tracking-page.yaml").read_text("utf-8"))["http"]
     assert document["routers"]["tracking-page"]["rule"] == (
-        "Host(`track.localhost`) && !PathPrefix(`/api/`)"
+        "Host(`track.localhost`) && !PathPrefix(`/api/`) && !PathPrefix(`/novu/`)"
     )
+
+
+async def test_the_inbox_publishes_only_what_the_page_uses(tmp_path) -> None:
+    writer = tracking_writer(
+        tmp_path, inbox_api_url="http://novu-api:3000/", inbox_ws_url="http://novu-ws:3002"
+    )
+    await writer.upsert_tracking_page_route()
+    document = yaml.safe_load((tmp_path / "tracking-inbox.yaml").read_text("utf-8"))["http"]
+    published = {}
+    for router in document["routers"].values():
+        limit, strip = (document["middlewares"][name] for name in router["middlewares"])
+        assert limit["rateLimit"]["average"] > 0
+        assert strip == {"stripPrefix": {"prefixes": ["/novu"]}}
+        servers = document["services"][router["service"]]["loadBalancer"]["servers"]
+        published[router["rule"]] = servers[0]["url"]
+    base = "Host(`track.localhost`) && Path(`/novu"
+    assert published == {
+        f"{base}/v1/inbox/session`) && Method(`POST`)": "http://novu-api:3000",
+        f"{base}/v1/inbox/notifications`) && Method(`GET`)": "http://novu-api:3000",
+        f"{base}/socket.io/`) && Method(`GET`)": "http://novu-ws:3002",
+    }
+    # Turning the inbox off removes what was published.
+    await tracking_writer(tmp_path).upsert_tracking_page_route()
+    assert [path.name for path in tmp_path.iterdir()] == ["tracking-page.yaml"]
 
 
 async def test_without_a_tracking_host_nothing_is_published(tmp_path) -> None:

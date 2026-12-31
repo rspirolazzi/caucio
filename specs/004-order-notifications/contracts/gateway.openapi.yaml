@@ -118,11 +118,11 @@ paths:
               additionalProperties: false
               required: [kind, id]
               properties:
-                kind: {type: string, enum: [order, merchant]}
+                kind: {type: string, enum: [order]}
                 id: {type: string, maxLength: 64}
       responses:
         "201":
-          description: Sesión emitida
+          description: Sesión emitida, válida 5 minutos
           content:
             application/json:
               schema: {$ref: "#/components/schemas/InboxSession"}
