@@ -38,6 +38,14 @@ export interface ChannelPublicConfig {
   sender?: string
 }
 
+/** What a browser needs to open the inbox of one order. */
+export interface InboxSession {
+  token: string
+  application_identifier: string
+  api_url: string
+  socket_url: string
+}
+
 export type GatewayErrorKind = "unavailable" | "suspended" | "permanent" | "transient"
 
 /**
@@ -167,6 +175,11 @@ export class NotificationGatewayClient {
       "DELETE",
       `/channels/${channel}/credentials?actor_id=${encodeURIComponent(actorId)}`
     )
+  }
+
+  /** With a short wait, because the client of the page gives up after 10 seconds. */
+  async createInboxSession(orderId: string): Promise<InboxSession> {
+    return this.request("POST", "/inbox-sessions", { kind: "order", id: orderId }, 5_000)
   }
 
   async createTelegramLink(consumerId: string): Promise<{ url: string }> {

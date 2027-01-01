@@ -6,8 +6,8 @@ x-novu-environment: &novu-environment
   # Off by default upstream; the gateway relies on Idempotency-Key.
   IS_API_IDEMPOTENCY_ENABLED: "true"
   IS_API_RATE_LIMITING_ENABLED: "false"
-  # Requires Novu 3.22.0 or later.
-  IS_SUBSCRIBER_TOKENS_ENABLED: ${NOVU_SUBSCRIBER_TOKENS_ENABLED:-false}
+  # The inbox of the tracking page needs them. Requires Novu 3.23.0 or later.
+  IS_SUBSCRIBER_TOKENS_ENABLED: ${NOVU_SUBSCRIBER_TOKENS_ENABLED:-true}
   MONGO_URL: mongodb://${NOVU_MONGO_USER:-novu}:${NOVU_MONGO_PASSWORD}@novu-mongodb:27017/novu-db?authSource=admin
   MONGO_AUTO_CREATE_INDEXES: "true"
   MONGO_MIN_POOL_SIZE: "2"
@@ -548,7 +548,7 @@ services:
 
   novu-api:
     profiles: ["integrations"]
-    image: ghcr.io/novuhq/novu/api:${NOVU_VERSION:-3.21.0}
+    image: ghcr.io/novuhq/novu/api:${NOVU_VERSION:-3.23.0}
     environment:
       <<: *novu-environment
       PORT: "3000"
@@ -556,6 +556,8 @@ services:
       API_ROOT_URL: ${NOVU_PUBLIC_API_URL:-http://localhost:3000}
       FRONT_BASE_URL: ${NOVU_DASHBOARD_URL:-http://localhost:4000}
       NOVU_SECRET_KEY: ${NOVU_INTERNAL_SECRET_KEY:?NOVU_INTERNAL_SECRET_KEY is required}
+      # Without it, whoever has JWT_SECRET can sign the tokens too.
+      NOVU_TOKEN_SIGNING_KEYS: ${NOVU_TOKEN_SIGNING_KEYS:-}
       DISABLE_USER_REGISTRATION: ${NOVU_DISABLE_USER_REGISTRATION:-false}
     ports:
       - "127.0.0.1:3000:3000"
@@ -574,7 +576,7 @@ services:
 
   novu-worker:
     profiles: ["integrations"]
-    image: ghcr.io/novuhq/novu/worker:${NOVU_VERSION:-3.21.0}
+    image: ghcr.io/novuhq/novu/worker:${NOVU_VERSION:-3.23.0}
     environment:
       <<: *novu-environment
       PORT: "3004"
@@ -594,7 +596,7 @@ services:
 
   novu-ws:
     profiles: ["integrations"]
-    image: ghcr.io/novuhq/novu/ws:${NOVU_VERSION:-3.21.0}
+    image: ghcr.io/novuhq/novu/ws:${NOVU_VERSION:-3.23.0}
     environment:
       <<: *novu-environment
       PORT: "3002"
@@ -616,11 +618,11 @@ services:
 
   novu-dashboard:
     profiles: ["integrations"]
-    image: ghcr.io/novuhq/novu/dashboard:${NOVU_VERSION:-3.21.0}
+    image: ghcr.io/novuhq/novu/dashboard:${NOVU_VERSION:-3.23.0}
     environment:
       VITE_API_HOSTNAME: ${NOVU_PUBLIC_API_URL:-http://localhost:3000}
       VITE_WEBSOCKET_HOSTNAME: ${NOVU_PUBLIC_WS_URL:-http://localhost:3002}
-      VITE_IS_SUBSCRIBER_TOKENS_ENABLED: ${NOVU_SUBSCRIBER_TOKENS_ENABLED:-false}
+      VITE_IS_SUBSCRIBER_TOKENS_ENABLED: ${NOVU_SUBSCRIBER_TOKENS_ENABLED:-true}
     ports:
       - "127.0.0.1:4000:4000"
     depends_on:

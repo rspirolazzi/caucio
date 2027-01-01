@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import AsyncIterator
 from typing import Any
 
 from fastapi import Depends, Request
@@ -22,6 +23,7 @@ from admin_api.domain.activity import ActivityTarget
 from admin_api.domain.channels import Channel
 from admin_api.domain.operators import Operator, OperatorRole, OperatorSession, SessionStage
 from admin_api.integrations.factory import build_integration_stack, build_novu_adapter
+from admin_api.integrations.inbox_sessions import InboxSessions
 from admin_api.services.activity import ActivityEntry, begin_activity
 from admin_api.services.operators.sessions import find_session
 
@@ -171,11 +173,22 @@ async def get_novu(settings: Settings = Depends(get_settings)) -> Any:
     return build_novu_adapter(settings)
 
 
+async def get_inbox_sessions(
+    settings: Settings = Depends(get_settings),
+) -> AsyncIterator[InboxSessions]:
+    sessions = InboxSessions.from_url(settings.redis_url)
+    try:
+        yield sessions
+    finally:
+        await sessions.aclose()
+
+
 __all__ = [
     "authorize_operator",
     "check_origin",
     "get_account",
     "get_activity",
+    "get_inbox_sessions",
     "get_novu",
     "get_operator",
     "get_session",

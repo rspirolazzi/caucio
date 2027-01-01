@@ -72,9 +72,8 @@ export function createPreferencesPanel(link: Link, onUnavailable: () => void): P
   }
 
   function channelOptions(event: EventType, choice: Choice): HTMLElement {
-    // The inbox of the page does not exist yet, so choosing it would show nothing.
     const usable = offered
-      .filter((item) => item.channel !== "in_app" && !item.needs_linking)
+      .filter((item) => !item.needs_linking)
       .map((item) => item.channel)
     // A saved channel that is not available now stays visible, to be able to remove it.
     const missing = [...choice.channels].filter((channel) => !usable.includes(channel))
@@ -94,6 +93,14 @@ export function createPreferencesPanel(link: Link, onUnavailable: () => void): P
     return list
   }
 
+  /** The automatic mode uses this page while it is open, and otherwise the email. */
+  function modeName(mode: Mode): string {
+    const inApp = offered.some((item) => item.channel === "in_app")
+    const email = offered.some((item) => item.channel === "email")
+    if (mode !== "default" || !inApp) return text(`mode.${mode}`)
+    return text(email ? "mode.default_both" : "mode.default_in_app")
+  }
+
   function eventOptions(event: EventType): HTMLElement {
     const choice = choices.get(event) as Choice
     const list = channelOptions(event, choice)
@@ -103,7 +110,7 @@ export function createPreferencesPanel(link: Link, onUnavailable: () => void): P
       "",
       element("legend", "", text(`event.${event}`)),
       ...modes.flatMap((mode) => {
-        const item = option("radio", event, text(`mode.${mode}`), choice.mode === mode, () => {
+        const item = option("radio", event, modeName(mode), choice.mode === mode, () => {
           choice.mode = mode
           list.hidden = mode !== "custom"
         })
@@ -130,7 +137,7 @@ export function createPreferencesPanel(link: Link, onUnavailable: () => void): P
 
   function render(): void {
     const title = element("h2", "", text("preferences.title"))
-    if (!offered.some((item) => item.channel !== "in_app")) {
+    if (offered.length === 0) {
       node.replaceChildren(title, element("p", "muted", text("preferences.empty")))
       return
     }

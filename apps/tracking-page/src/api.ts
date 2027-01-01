@@ -18,6 +18,14 @@ export interface Tracking {
   preferences: Preferences
 }
 
+/** Where the inbox of the order is, and a token that expires in minutes. */
+export interface InboxSession {
+  token: string
+  application_identifier: string
+  api_url: string
+  socket_url: string
+}
+
 export interface Link {
   slug: string
   token: string
@@ -71,6 +79,10 @@ export function fetchTracking(link: Link): Promise<Result<Tracking>> {
 /** Replaces every preference. */
 export function savePreferences(link: Link, preferences: Preferences): Promise<Result<Preferences>> {
   return request(link, "/preferences", "PUT", preferences)
+}
+
+export function requestInboxSession(link: Link): Promise<Result<InboxSession>> {
+  return request(link, "/inbox-session", "POST")
 }
 
 export async function requestTelegramLink(link: Link): Promise<Result<{ url: string }>> {

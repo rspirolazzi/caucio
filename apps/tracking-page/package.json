@@ -13,5 +13,8 @@
     "typescript": "^7.1.2",
     "vite": "^8.4.6",
     "vitest": "^5.1.2"
+  },
+  "dependencies": {
+    "@novu/js": "3.23.0"
   }
 }

@@ -101,6 +101,10 @@ button:focus-visible {
   outline-offset: 2px;
 }
 
+.inbox {
+  margin-top: 2rem;
+}
+
 .preferences {
   margin-top: 2.5rem;
 }

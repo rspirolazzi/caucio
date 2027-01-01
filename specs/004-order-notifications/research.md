@@ -7,7 +7,7 @@ consultados en esta fecha. No se probó contra una instancia; lo que requiere pr
 
 ## D1. Novu Community self-hosted, por API HTTP
 
-- **Decisión**: Novu Community 3.22.0 con versión fija, en el perfil `integrations`. `admin-api` lo
+- **Decisión**: Novu Community 3.23.0 con versión fija, en el perfil `integrations`. `admin-api` lo
   consume por HTTP con el `HttpAdapter` existente.
 - **Razón**: sigue el patrón de Keygate, Convoy y n8n, y se prueba con respx. Resuelve la pregunta
   abierta "API o SDK".
@@ -91,12 +91,15 @@ consultados en esta fecha. No se probó contra una instancia; lo que requiere pr
 - **Razón**: un enlace compartido solo expone ese pedido, y tener abierta la página de un pedido no
   cuenta como conexión para otro. Telegram se vincula una vez por consumidor.
 - **Autenticación**: token de suscriptor de corta vida, emitido por el gateway tras validar el enlace.
-  Community 3.22.0 los admite con `IS_SUBSCRIBER_TOKENS_ENABLED=true` en `api` y `ws`, y `ws` necesita
-  `API_ROOT_URL`. Al 2026-12-24 la última imagen publicada es la 3.21.0. **Se decidió esperar la
-  3.22.0** (2026-12-24): hasta entonces no hay bandeja y todo consumidor cuenta como no conectado.
+  Community los admite con `IS_SUBSCRIBER_TOKENS_ENABLED=true` en `api` y `ws`, y `ws` necesita
+  `API_ROOT_URL`. El 2026-12-24 se decidió esperar una versión que los trajera. *Probado en Novu 3.23.0 (2026-12-31).*
+- **Vigencia**: 5 minutos, renovados por la página. Tras una caída de `novu-ws`, `isOnline` queda en verdadero para
+  páginas ya cerradas y se perdería el email. Por eso conectado significa `isOnline` **y** un acceso vigente, guardado en
+  el Redis de la plataforma.
+- **Publicación**: Novu se sirve en `/novu`, en el host de seguimiento, para no abrir la CSP a otro origen. Solo tres rutas.
 - **Alternativa descartada**: el gateway valida el enlace, abre la sesión en Novu con HMAC y entrega a
   la página solo el token de esa sesión, que dura 1 hora. La firma no sale del servidor, porque no
-  vence. No depende de la 3.22.0, pero la página usaría la API y el socket de Novu en lugar de `@novu/js`. Probado en 3.21.0 con un
+  vence. No depende de esa versión, pero la página usaría la API y el socket de Novu en lugar de `@novu/js`. Probado en 3.21.0 con un
   cliente de socket, no en un navegador.
 - **Credenciales**: la bandeja la provee Novu y no necesita credenciales del comerciante. Queda
   disponible desde el alta y el `admin` puede desactivarla. Esto precisa el alcance de "credenciales

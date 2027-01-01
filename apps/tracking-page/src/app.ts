@@ -1,4 +1,5 @@
 import { type Link, type Tracking, fetchTracking, readLink } from "./api"
+import { type Inbox, createInbox } from "./inbox"
 import { type PreferencesPanel, createPreferencesPanel } from "./preferences"
 import { renderError, renderLoading, renderTracking, renderUnavailable } from "./view"
 
@@ -8,6 +9,7 @@ const REFRESH_MS = 30_000
 export function startApp(root: HTMLElement): () => void {
   let shown: string | null = null
   let panel: PreferencesPanel | null = null
+  let inbox: Inbox | null = null
   const order = document.createElement("div")
   let run = 0
   let timer: number | undefined
@@ -38,11 +40,37 @@ export function startApp(root: HTMLElement): () => void {
   function close(): void {
     run++
     window.clearTimeout(timer)
-    shown = null
+    reset()
     renderUnavailable(root)
   }
 
+  /** Forget the order that is on screen. */
+  function reset(): void {
+    shown = null
+    inbox?.close()
+    inbox = null
+  }
+
+  function updateInbox(link: Link, { channels }: Tracking): void {
+    if (!channels.some((item) => item.channel === "in_app")) {
+      inbox?.close()
+      inbox?.node.remove()
+      inbox = null
+      return
+    }
+    if (!inbox) {
+      inbox = createInbox(link, { onNotice: () => void load(), onUnavailable: close })
+      order.after(inbox.node)
+    }
+    void inbox.open()
+  }
+
   function show(link: Link, tracking: Tracking): void {
+    render(link, tracking)
+    updateInbox(link, tracking)
+  }
+
+  function render(link: Link, tracking: Tracking): void {
     const next = JSON.stringify(tracking)
     if (next === shown) return
     if (shown === null || !panel) {
@@ -60,7 +88,7 @@ export function startApp(root: HTMLElement): () => void {
   }
 
   function changeLink(): void {
-    shown = null
+    reset()
     void load()
   }
 
@@ -70,6 +98,7 @@ export function startApp(root: HTMLElement): () => void {
   return () => {
     run++
     window.clearTimeout(timer)
+    reset()
     window.removeEventListener("hashchange", changeLink)
     document.removeEventListener("visibilitychange", refresh)
   }

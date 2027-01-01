@@ -19,7 +19,7 @@ export function element<K extends keyof HTMLElementTagNameMap>(
   return node
 }
 
-function time(value: string): HTMLTimeElement {
+export function time(value: string): HTMLTimeElement {
   const formatted = new Intl.DateTimeFormat("es-AR", {
     dateStyle: "medium",
     timeStyle: "short",

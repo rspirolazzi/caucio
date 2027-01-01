@@ -79,6 +79,8 @@ class Settings(BaseSettings):
     novu_base_url: str = ""
     novu_public_api_url: str = ""
     novu_public_ws_url: str = ""
+    # The WebSocket service as seen from Traefik.
+    novu_ws_internal_url: str = "http://novu-ws:3002"
     novu_secret_key: SecretStr | None = None
     novu_application_identifier: str = ""
     novu_subscriber_tokens_enabled: bool = False
@@ -191,6 +193,21 @@ class Settings(BaseSettings):
         """Empty while there is no tracking page: the messages then carry no link."""
         default = f"https://{self.tracking_host}" if self.tracking_host else ""
         return (self.tracking_base_url or default).rstrip("/")
+
+    @property
+    def inbox_enabled(self) -> bool:
+        """The inbox of the tracking page needs the signed subscriber tokens of Novu."""
+        return bool(
+            self.novu_subscriber_tokens_enabled
+            and self.novu_base_url
+            and self.novu_application_identifier
+            and self.tracking_host
+        )
+
+    @property
+    def inbox_public_url(self) -> str:
+        """Novu under the address of the page, so the browser never talks to another origin."""
+        return f"{self.tracking_public_base_url}/novu" if self.inbox_enabled else ""
 
     @property
     def user_panel_origin(self) -> str:

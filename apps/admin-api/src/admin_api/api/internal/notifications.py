@@ -7,7 +7,9 @@ from fastapi import APIRouter, Depends, Path, Query, Response, Security
 from fastapi.security import APIKeyHeader
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from admin_api.api.deps import get_novu, get_session
+from admin_api.api.deps import get_inbox_sessions, get_novu, get_session
+from admin_api.core.config import Settings, get_settings
+from admin_api.integrations.inbox_sessions import InboxSessions
 from admin_api.schemas.notifications import (
     ChannelCredentialsRequest,
     ChannelPublicConfig,
@@ -15,6 +17,8 @@ from admin_api.schemas.notifications import (
     DeliveryRequest,
     DeliveryResult,
     GatewayError,
+    InboxSession,
+    InboxSessionRequest,
     OrderPresence,
     TelegramLink,
     TelegramLinkRequest,
@@ -83,8 +87,29 @@ async def get_order_presence(
     order_id: Annotated[str, Path(max_length=64)],
     tenant: gateway.GatewayTenant = Depends(get_gateway_tenant),
     novu: Any = Depends(get_novu),
+    sessions: InboxSessions = Depends(get_inbox_sessions),
 ) -> OrderPresence:
-    return OrderPresence(online=await gateway.is_order_online(tenant, order_id, novu=novu))
+    online = await gateway.is_order_online(tenant, order_id, novu=novu, sessions=sessions)
+    return OrderPresence(online=online)
+
+
+@router.post(
+    "/inbox-sessions",
+    operation_id="createInboxSession",
+    status_code=201,
+    response_model=InboxSession,
+    responses=_errors(401, 409, 422, 503),
+)
+async def create_inbox_session(
+    request: InboxSessionRequest,
+    tenant: gateway.GatewayTenant = Depends(get_gateway_tenant),
+    novu: Any = Depends(get_novu),
+    sessions: InboxSessions = Depends(get_inbox_sessions),
+    settings: Settings = Depends(get_settings),
+) -> InboxSession:
+    return await gateway.create_inbox_session(
+        tenant, request.id, novu=novu, sessions=sessions, settings=settings
+    )
 
 
 @router.post(

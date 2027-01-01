@@ -151,6 +151,20 @@ class NovuAdapter(HttpAdapter):
         subscriber = self._data(payload) or payload
         return subscriber.get("isOnline") is True
 
+    async def create_inbox_token(
+        self, *, subscriber_id: str, tenant_id: str, expires_in: int
+    ) -> str:
+        """A token for the browser. It only opens the inbox of this subscriber."""
+        response = await self._call(
+            "POST",
+            f"/v2/subscribers/{quote(subscriber_id, safe='')}/tokens",
+            json={"context": {"tenant": tenant_id}, "expiresIn": expires_in},
+        )
+        data = self._data(self._require_success(response))
+        if not isinstance(data, dict) or not data.get("token"):
+            raise IntegrationError("NOVU_REQUEST_FAILED", "novu did not return a token")
+        return str(data["token"])
+
     async def list_integrations(self) -> list[dict[str, Any]]:
         return self._items(self._require_success(await self._call("GET", "/v1/integrations")))
 

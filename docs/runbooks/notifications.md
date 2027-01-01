@@ -2,7 +2,7 @@
 
 **Alcance:** SPEC-004. Cubre la instalación de Novu Community, su prueba previa, el gateway, las
 credenciales, los avisos al consumidor y al comerciante, el respaldo, las métricas y qué hacer ante una
-caída. La bandeja del consumidor espera Novu 3.22.0.
+caída. Requiere Novu 3.23.0 o posterior.
 
 ## 1. Instalación local
 
@@ -25,7 +25,13 @@ Desde la raíz del repositorio, con las variables `NOVU_*` de `apps/admin-api/.e
    ```
 
 El bootstrap crea los cuatro workflows, **exige HMAC en la bandeja** y, si `PLATFORM_SMTP_HOST` tiene
-valor, crea la integración `platform-email`. Los servicios de Novu usan cerca de 2,4 GB de memoria.
+valor, crea la integración `platform-email`.
+
+`NOVU_TOKEN_SIGNING_KEYS` es la clave con la que Novu firma los accesos a la bandeja; `.env.example` trae el comando para
+generarla. En el dashboard, **API Keys → Signed subscriber tokens** permite exigir siempre un token firmado. Es un paso
+manual, porque Novu no lo ofrece por API, y suma una barrera: sin él ya se rechaza a quien no presente firma ni token.
+
+Los servicios de Novu usan cerca de 2,4 GB de memoria.
 
 ## 2. Configuración que no se debe cambiar
 
@@ -69,11 +75,7 @@ docker stop novu-smoke-mailpit
 | Registrar un `chat_id` de Telegram por API | Pasa el registro. **Falta probar un envío con un bot real** |
 | Token de suscriptor | **No disponible**: el endpoint responde `404` |
 
-**Tokens de suscriptor.** La documentación los ofrece desde 3.22.0, pero al 2026-12-23 la última
-imagen publicada en `ghcr.io/novuhq/novu` es la 3.21.0. La decisión D8 de
-`specs/004-order-notifications/research.md` depende de ellos: se decidió esperar esa versión.
-Cuando se publique, definir `NOVU_VERSION=3.22.0` y `NOVU_SUBSCRIBER_TOKENS_ENABLED=true`, recrear
-los servicios de Novu y repetir esta prueba.
+**Tokens de suscriptor.** Desde la 3.23.0 funcionan en Community; los resultados están más abajo.
 
 **Integración inexistente.** No genera ningún mensaje, así que `GET /v1/messages` devuelve una lista
 vacía. El motivo está en `GET /v1/notifications?transactionId=...` (`jobs[].executionDetails`).
@@ -92,16 +94,32 @@ rechaza un correo sin asunto con `422`.
 **Aislamiento.** Novu no ofrece una segunda barrera: con una integración explícita ignora sus
 condiciones por context. No enviar avisos a Novu por fuera del gateway.
 
-### Bandeja y presencia (manual)
+### Resultados: Novu 3.23.0, 2026-12-31
 
-Se probó con un cliente de `socket.io`, sin navegador ni `@novu/js`:
+`smoke.py` pasa completo. Cambia respecto de la 3.21.0:
 
-1. `POST /v1/inbox/session` con `subscriberHash` (HMAC-SHA256 del `subscriberId` con la clave del
-   entorno), `context` y `contextHash`. Respondió `201`; sin firma o con una incorrecta, `400`.
-2. Conexión a `ws` con el token de la sesión, que dura 1 hora. `isOnline` cambió a verdadero.
-3. 15 avisos llegaron entre 129 y 211 ms después del trigger, en la máquina local y sin carga.
-4. No llegó ningún aviso de otro pedido.
-5. Al borrar el suscriptor, el token de sesión dejó de servir (`401`).
+| Prueba | Resultado |
+|---|---|
+| Token de suscriptor | Pasa: abre solo su pedido. Uno alterado o vencido responde `401` |
+| `subscriberId` sin firma o con una incorrecta | Pasa: `400` |
+| Repetir `transactionId` sin `Idempotency-Key` | Varía: en una corrida salió un correo y en otra dos. La clave sigue siendo necesaria |
+
+La conexión en vivo se prueba aparte, con `@novu/js` y tokens que vencen durante la prueba. Tarda unos 80 segundos:
+
+```powershell
+node --env-file=apps/admin-api/.env automation/novu/inbox-smoke.mjs
+```
+
+Llegaron 15 de 15 avisos, con mediana de 124 ms y p95 de 380 ms, en la máquina local y sin carga. Ninguno llegó a otro
+pedido y la conexión siguió después de vencer el primer token. En una corrida anterior, con la máquina ocupada, un aviso
+tardó 2,5 s.
+
+**Texto escapado.** Novu guarda el cuerpo de la bandeja como HTML (`&` pasa a `&amp;`). El texto original viaja en
+`data.text` y la página muestra ese. No usar `disableOutputSanitization`: los avisos sin asunto fallan.
+
+**Conexión que no se cierra.** Si `novu-ws` se detiene de golpe, Novu deja `isOnline` en verdadero sin límite para las
+páginas que se cerraron mientras tanto. Por eso `admin-api` cuenta a alguien como conectado solo si además tiene un acceso
+vigente, que dura 5 minutos y la página renueva. Lo guarda en Redis; sin Redis, los avisos salen por email.
 
 ## 4. Gateway
 
@@ -207,8 +225,13 @@ límite. En ese caso, configurar `forwardedHeaders.trustedIPs` y `ipStrategy` an
 | "No pudimos generar el enlace de Telegram" | Token del bot inválido, Novu sin URL HTTPS pública o límite superado. Buscar `notification_telegram_link_failed` en `admin-api` |
 
 **Preferencias.** El consumidor las cambia en la misma página, por comercio, y valen desde el evento
-siguiente. Sin elección, `order.created` no se avisa y los demás salen por email. La página todavía no
-ofrece la bandeja.
+siguiente. Sin elección, `order.created` no se avisa; los demás aparecen en la página si está abierta y, si no,
+salen por email.
+
+**Avisos en la página.** Pide un acceso a `POST /api/{slug}/tracking/inbox-session`, que solo sirve para ese pedido, y se
+conecta a Novu por el mismo host, en `/novu`. Traefik publica solo tres direcciones de Novu: `POST /novu/v1/inbox/session`,
+`GET /novu/v1/inbox/notifications` y `/novu/socket.io/`. Si algo de esto falla, la página sigue mostrando el pedido, sin la
+sección de avisos. Al revocar el enlace o suspender el comercio no se emiten accesos nuevos: el último vence en 5 minutos.
 
 **Telegram.** Para vincular un chat, Telegram tiene que llegar a Novu. `NOVU_PUBLIC_API_URL` debe ser una
 dirección HTTPS pública que publique `POST /v1/integrations/{integración}/{entorno}/webhook`; con
@@ -283,6 +306,7 @@ las 24 horas como `RESULT_UNKNOWN`.
 |---|---|---|
 | Credenciales de un comerciante | Sección 6 | Ninguno |
 | `NOVU_SECRET_KEY` | Regenerarla en el dashboard de Novu y recrear `admin-fastapi` y `admin-worker` | Mientras tanto los avisos esperan y se repite el mismo intento |
+| `NOVU_TOKEN_SIGNING_KEYS` | Reemplazarla y recrear `novu-api` | Los accesos abiertos dejan de servir; la página pide otro |
 | `NOVU_STORE_ENCRYPTION_KEY` | No cambiarla: Novu no vuelve a cifrar lo guardado | Se pierden todas las credenciales |
 | Token del gateway o secreto de enlaces de un tenant | No hay una operación para rotarlos | Cambiar el segundo invalida todos los enlaces enviados |
 
@@ -324,7 +348,7 @@ n8n reenvía al Medusa lo que entrega Convoy. Solo A y B usaron Convoy real, por
 | # | Resultado |
 |---|---|
 | 1, 2, 3, 5, 6 | Pasan |
-| 4 | **Sin probar:** la bandeja espera Novu 3.22.0 |
+| 4 | Pasa desde el 2026-12-31, con Novu 3.23.0 (ver la sección 16) |
 | 7 | **Sin probar:** requiere un bot real de Telegram |
 | 8 | Pasa con la bandeja en lugar de Telegram; el email salió al volver el SMTP |
 | 9 | Pasa: la transición tardó 31 ms con la API de Novu detenida |
@@ -369,3 +393,16 @@ igual, y dos canales cada uno.
 
 **A tener en cuenta:** con la máquina muy cargada, n8n tardó más de 20 segundos en responder y las tres altas
 fallaron con `N8N_UNAVAILABLE`. El alta no reintenta sola: hay que limpiar el intento y repetirla.
+
+## 16. Validación de los avisos en la página (2026-12-31)
+
+Con la demo local y Novu 3.23.0, actualizada desde la 3.21.0 sin perder datos, y la página abierta en un navegador:
+
+| Caso | Resultado |
+|---|---|
+| Página abierta y cambio de estado | El aviso aparece solo entre 0,8 y 1,1 s después, sin email |
+| Página cerrada y cambio de estado | Sale el email |
+| Reinicio de `novu-ws` con la página abierta | Se reconecta sola y el aviso siguiente llega |
+| `novu-ws` detenido de golpe y página cerrada | Sale el email, aunque Novu siga informando `isOnline` |
+| Página abierta más de 5 minutos | Renueva el acceso sola a los 4 minutos y sigue recibiendo avisos |
+| Otras direcciones de Novu por el host de seguimiento | `404` |

@@ -53,6 +53,28 @@ async def test_trigger_request(novu) -> None:
 
 
 @respx.mock
+async def test_inbox_token_is_for_one_subscriber_and_expires(novu) -> None:
+    route = respx.post(f"{URL}/v2/subscribers/t%3Ao%3A1/tokens").respond(
+        201, json={"data": {"token": "signed", "expiresAt": "2026-12-31T00:00:00Z"}}
+    )
+    token = await novu.create_inbox_token(subscriber_id="t:o:1", tenant_id="t", expires_in=900)
+    assert token == "signed"
+    assert json.loads(route.calls.last.request.content) == {
+        "context": {"tenant": "t"}, "expiresIn": 900,
+    }
+
+
+@respx.mock
+@pytest.mark.parametrize(
+    "answer", [{"status_code": 403, "json": {"message": "off"}}, {"status_code": 201, "json": {}}]
+)
+async def test_without_an_inbox_token_it_fails(novu, answer) -> None:
+    respx.post(f"{URL}/v2/subscribers/x/tokens").respond(**answer)
+    with pytest.raises(IntegrationError):
+        await novu.create_inbox_token(subscriber_id="x", tenant_id="t", expires_in=900)
+
+
+@respx.mock
 async def test_reused_key_counts_as_accepted(novu) -> None:
     respx.post(f"{URL}/v1/events/trigger").respond(
         422, json={"message": 'Request with key "x" is being reused for a different body'}
